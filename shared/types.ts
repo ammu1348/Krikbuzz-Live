@@ -14,9 +14,110 @@ export interface BallEvent {
   gameNo: number;
   innings: number;
   over: number;
+  deliveryNoInOver: number;
+  legalBallNoInOver: number | null;
+  batterId: string;
+  batterName: string;
+  nonStrikerId: string;
+  nonStrikerName: string;
+  bowlerId: string;
+  bowlerName: string;
+  runsBat: number;
+  extrasType: "wide" | "no_ball" | null;
+  extrasRuns: number;
   totalRuns: number;
   isLegal: boolean;
   isWicket: boolean;
+  wicketType: string | null;
+  dismissedPlayerId: string | null;
+  scoreAfter: number;
+  wicketsAfter: number;
+  legalBallsAfter: number;
+  /** Cricket notation, e.g. "12.3" = 12 overs and 3 legal balls. */
+  oversAfter: string;
   commentary: string | null;
   commentarySource: "ai" | "template" | "pending";
+  createdAt: string;
+}
+
+export interface MatchSummary {
+  id: string;
+  name: string;
+  teamA: string;
+  teamB: string;
+  format: string;
+  isSimulated: boolean;
+  status: "live" | "innings_break" | "completed";
+  gameNo: number;
+  innings: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  score: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  target: number | null;
+  result: string | null;
+}
+
+export interface BattingEntry {
+  playerId: string;
+  name: string;
+  battingOrder: number;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+  out: boolean;
+  dismissal: string | null;
+  isStriker: boolean;
+  isNonStriker: boolean;
+}
+
+export interface BowlingEntry {
+  playerId: string;
+  name: string;
+  legalBalls: number;
+  overs: string;
+  maidens: number;
+  runs: number;
+  wickets: number;
+  economy: number;
+}
+
+export interface FallOfWicket {
+  wicket: number;
+  score: number;
+  overs: string;
+  playerId: string;
+  playerName: string;
+}
+
+export interface InningsScorecard {
+  innings: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  score: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  target: number | null;
+  runRate: number;
+  requiredRunRate: number | null;
+  extras: { wides: number; wideRuns: number; noBalls: number; noBallRuns: number; total: number };
+  batting: BattingEntry[];
+  bowling: BowlingEntry[];
+  fallOfWickets: FallOfWicket[];
+  partnership: { runs: number; legalBalls: number };
+  striker: { id: string; name: string } | null;
+  nonStriker: { id: string; name: string } | null;
+  bowler: { id: string; name: string } | null;
+}
+
+export interface Scorecard {
+  match: MatchSummary;
+  currentInnings: InningsScorecard;
+  innings: InningsScorecard[];
+  lastBalls: BallEvent[];
 }

@@ -13,7 +13,7 @@ export function createAdminRouter(deps: {
     requireRole("admin"),
     (_req, res) => {
       res.json({
-        simulator: "starts in Phase 2",
+        simulator: "live (Phase 2): one delivery every SIMULATOR_INTERVAL_MS",
         pauseAllowed: deps.allowSimulatorPause,
         note: "Admin controls can never stop the always-live demo unless ALLOW_SIMULATOR_PAUSE is deliberately enabled outside evaluation."
       });

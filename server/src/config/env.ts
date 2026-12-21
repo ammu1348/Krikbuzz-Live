@@ -11,6 +11,15 @@ const envSchema = z.object({
   ALLOW_SIMULATOR_PAUSE: z
     .enum(["true", "false"])
     .default("false")
+    .transform((value) => value === "true"),
+  // Simulator: one delivery every SIMULATOR_INTERVAL_MS (default 2500,
+  // which satisfies "at least one ball every 3 seconds").
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).default(2500),
+  // Set SIMULATOR_ENABLED=false only for tests/local debugging. The live
+  // demo keeps it true so the match never stops during evaluation.
+  SIMULATOR_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
     .transform((value) => value === "true")
 });
 

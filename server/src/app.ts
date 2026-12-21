@@ -5,12 +5,20 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Env } from "./config/env.js";
 import type { UserRepository } from "./db/repositories/users.js";
+import type { MatchRepository } from "./db/repositories/matches.js";
+import type { SimulatorService } from "./simulator/tick.js";
+import { createMatchesRouter } from "./routes/matches.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { errorHandler } from "./middleware/error.js";
 
-export function createApp(deps: { env: Env; users: UserRepository }) {
+export function createApp(deps: {
+  env: Env;
+  users: UserRepository;
+  matches?: MatchRepository;
+  simulator?: SimulatorService;
+}) {
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -33,6 +41,17 @@ export function createApp(deps: { env: Env; users: UserRepository }) {
       allowSimulatorPause: deps.env.ALLOW_SIMULATOR_PAUSE
     })
   );
+
+  if (deps.matches && deps.simulator) {
+    app.use(
+      "/api/matches",
+      createMatchesRouter({
+        matches: deps.matches,
+        simulator: deps.simulator,
+        jwtSecret: deps.env.JWT_SECRET
+      })
+    );
+  }
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 

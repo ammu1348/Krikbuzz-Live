@@ -7,9 +7,12 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phase 1 complete — project foundation, PostgreSQL schema and
-> migrations, authentication with fan/admin roles, health endpoint, tests.
-> Simulator, WebSocket replay, predictions, chat and AI arrive in later phases.
+> Status: Phase 2 code complete in the development environment, pending
+> verification on the participant's laptop — live match simulator (one
+> delivery every 2.5 seconds), deterministic scorecard, matches/balls/
+> scorecard/simulate endpoints, template commentary on every ball.
+> WebSocket replay, predictions, chat and AI commentary arrive in later
+> phases and are not built yet.
 
 ## Stack
 
@@ -50,9 +53,15 @@ accidentally stop the always-live demo during evaluation.
 | `POST /api/auth/signup` | public | `{email, password, name}` → `{token, user}`; always creates a fan |
 | `POST /api/auth/login` | public | `{email, password}` → `{token, user}` |
 | `GET /api/admin/status` | admin | role enforced on the server |
+| `GET /api/matches` | public | match list with live score summary |
+| `GET /api/matches/:id/balls?since=seq` | public | `{"balls":[...]}` ascending, every ball after `seq`; `limit` default 500, max 1000 |
+| `GET /api/matches/:id/scorecard` | public | deterministic scorecard derived from persisted balls |
+| `POST /api/matches/:id/simulate` | admin | exactly one immediate ball; can never pause the demo |
 
-Later phases add matches, balls, predictions, leaderboard, chat, ask and
-the `/ws?matchId=demo&since=seq` WebSocket endpoint without changing these.
+Later phases add predictions, leaderboard, chat, ask and the
+`/ws?matchId=demo&since=seq` WebSocket replay endpoint without changing
+these. (Phase 2 UI polls the scorecard every 2.5 seconds; the `/ws`
+endpoint currently only accepts connections.)
 
 ## Tests
 
@@ -64,13 +73,33 @@ npm run build
 
 Database tests run the real migration SQL against an in-memory Postgres
 (pg-mem), including duplicate-email, prediction-uniqueness and
-sequence-gap replay checks.
+sequence-gap replay checks. Phase 2 adds pure cricket-engine tests
+(strike rotation, wides/no-balls, bowler rotation limits, all-out,
+target/chase, tie, new game cycle) and API tests for matches, balls
+replay across sequence gaps, scorecard shape and simulate auth
+(admin 201, fan 403, anonymous 401), including the simulator lease.
 
 ## AI usage log
 
 AI assistance was used during development, as permitted by the competition.
 Every phase is verified locally with automated tests before moving on, and
 the participant can explain the submitted code in the technical walkthrough.
+
+## Simulator rules (simplifications, documented honestly)
+
+- Weighted outcomes: dot 32%, 1 run 34%, 2 runs 8%, 3 runs 1%, four 11%,
+  six 6%, wicket 5%, wide 2%, no-ball 1%.
+- A wide adds exactly 1 run, is not a legal ball and never changes strike.
+- A no-ball adds 1 extra plus runs off the bat (0/1/2/4); no free-hit.
+- Wickets are generic dismissals credited to the bowler; the new batter
+  takes the striker's end (no run-out crossing logic).
+- Five bowlers (batting orders 7-11) rotate: max 4 overs each, never two
+  overs in a row. The team batting first alternates each game cycle.
+- Every ball gets an immediate template commentary line
+  (`commentary_source = 'template'`) that only restates ball facts, plus a
+  pending `commentary_jobs` row for later AI replacement.
+- `SIMULATOR_ENABLED=false` exists only for tests/local debugging; the
+  live demo always runs. There is no pause endpoint.
 
 ## Limitations
 

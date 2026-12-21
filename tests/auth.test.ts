@@ -15,7 +15,9 @@ const env: Env = {
   JWT_SECRET: "test-secret-that-is-at-least-32-characters-long",
   JWT_EXPIRES_IN: "7d",
   CLIENT_ORIGIN: "http://localhost:5173",
-  ALLOW_SIMULATOR_PAUSE: false
+  ALLOW_SIMULATOR_PAUSE: false,
+  SIMULATOR_INTERVAL_MS: 2500,
+  SIMULATOR_ENABLED: false
 };
 
 function fakeUsers(): UserRepository {

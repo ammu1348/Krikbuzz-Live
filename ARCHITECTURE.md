@@ -68,15 +68,32 @@ erDiagram
     matches ||--|| simulator_state : drives
 ```
 
-## Simulator and scorecard (Phase 2)
+## Simulator and scorecard (Phase 2 — built, pending laptop verification)
 
-Every 2.5 seconds the simulator locks `simulator_state`, generates a
-weighted-random delivery, applies cricket rules (legal-ball accounting,
-strike rotation, innings and target logic), inserts the ball, updates
-state and queues a commentary job in one transaction, then broadcasts
-after commit. Scorecards are always calculated deterministically from
-persisted balls; an LLM never calculates scores. Simplifications
-(no free-hit, generic dismissal types) are documented in the README.
+Every 2.5 seconds (`SIMULATOR_INTERVAL_MS`) the auto simulator ticks,
+whether or not any client is connected, and ticks never overlap. One
+tick is one transaction: lock the `simulator_state` row
+(`SELECT ... FOR UPDATE`), check the lease (another live instance owns
+the simulator -> skip) and the optimistic `version`, run the pure
+cricket engine (`server/src/simulator/engine.ts`: weighted outcomes,
+legal-ball accounting for wides/no-balls, strike rotation, batting
+order, bowler rotation with max 4 overs and no consecutive overs,
+innings/target/chase/tie logic, new `game_no` cycle with `seq` still
+increasing), insert the ball with immediate template commentary, insert
+a pending `commentary_jobs` row, update innings/game/state rows, then
+commit. Broadcast-after-commit arrives with the Phase 3 WebSocket hub;
+Phase 2 clients poll the scorecard. Bowler workloads and
+deliveries-in-over are re-derived from persisted balls each tick, so a
+server restart recovers exactly from the database. The admin
+`POST /api/matches/:id/simulate` endpoint uses the same tick path for
+exactly one ball and cannot pause the demo.
+
+Scorecards are always calculated deterministically from persisted balls
+(batting card, bowling figures incl. maidens, extras, fall of wickets,
+partnership, run rates); an LLM never calculates scores.
+Simplifications (wide = 1 run/no strike change, no free-hit, generic
+dismissal types, alternating team batting first) are documented in the
+README.
 
 ## WebSocket replay (Phase 3)
 

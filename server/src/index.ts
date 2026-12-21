@@ -3,6 +3,9 @@ import { WebSocketServer } from "ws";
 import { loadEnv } from "./config/env.js";
 import { createPool, poolQuery } from "./db/pool.js";
 import { createUserRepository } from "./db/repositories/users.js";
+import { createMatchRepository } from "./db/repositories/matches.js";
+import { createSimulatorService } from "./simulator/tick.js";
+import { createSimulatorLoop } from "./simulator/loop.js";
 import { createApp } from "./app.js";
 
 const env = loadEnv();
@@ -12,7 +15,26 @@ if (!env.DATABASE_URL) {
 }
 
 const pool = createPool(env.DATABASE_URL, env.NODE_ENV);
-const app = createApp({ env, users: createUserRepository(poolQuery(pool)) });
+const simulator = createSimulatorService({ pool });
+const app = createApp({
+  env,
+  users: createUserRepository(poolQuery(pool)),
+  matches: createMatchRepository(pool),
+  simulator
+});
+
+// Always-live demo: the simulator runs whether or not anyone is watching.
+// SIMULATOR_ENABLED=false exists only for tests/local debugging.
+const simulatorLoop = createSimulatorLoop({
+  simulator,
+  intervalMs: env.SIMULATOR_INTERVAL_MS
+});
+if (env.SIMULATOR_ENABLED) {
+  simulatorLoop.start();
+  console.log(
+    `Simulator live: one delivery every ${env.SIMULATOR_INTERVAL_MS}ms`
+  );
+}
 const server = createServer(app);
 
 // Native WebSocket foundation. Rooms, replay and broadcasting arrive in
@@ -34,6 +56,7 @@ server.listen(env.PORT, () => {
 });
 
 async function shutdown() {
+  simulatorLoop.stop();
   wss.close();
   server.close();
   await pool.end();
