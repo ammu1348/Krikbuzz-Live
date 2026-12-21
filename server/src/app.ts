@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Env } from "./config/env.js";
 import type { UserRepository } from "./db/repositories/users.js";
 import type { MatchRepository } from "./db/repositories/matches.js";
+import type { PredictionRepository } from "./predictions/predictions.js";
 import type { PublishBall, SimulatorService } from "./simulator/tick.js";
 import { createMatchesRouter } from "./routes/matches.js";
 import { createHealthRouter } from "./routes/health.js";
@@ -18,6 +19,7 @@ export function createApp(deps: {
   users: UserRepository;
   matches?: MatchRepository;
   simulator?: SimulatorService;
+  predictions?: PredictionRepository;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
   onBall?: PublishBall;
 }) {
@@ -51,6 +53,7 @@ export function createApp(deps: {
         matches: deps.matches,
         simulator: deps.simulator,
         jwtSecret: deps.env.JWT_SECRET,
+        predictions: deps.predictions,
         onBall: deps.onBall
       })
     );

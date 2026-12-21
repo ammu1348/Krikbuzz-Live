@@ -157,13 +157,51 @@ Reconnecting / Disconnected status. Known limitation: rooms live in one
 process's memory, so multi-instance fan-out needs the Redis pub/sub
 scaling path below; a single instance is the deployment target.
 
-## Predictions (Phase 4)
+## Predictions (Phase 4 — built, pending laptop verification)
 
-Fans predict the next over's run bucket (`0-5`, `6-10`, `11+`). Submission
-locks `simulator_state` and checks the over has not started, so late
-predictions are rejected by transaction ordering, not UI timing. Correct
-bucket scores 10, adjacent 3, otherwise 0. Leaderboard ordering is
-deterministic: points, then correct count, then user id.
+Any authenticated user (fan or admin) predicts the run bucket
+(`0-5`, `6-10`, `11+`) of the immediate upcoming over only — the
+successor of the latest over with a persisted delivery (before the
+first ball: over 1; mid-over: the next over; between overs: the over
+about to start; over 20 of innings 1: innings 2 over 1; over 20 of
+innings 2 or after completion: innings 1 over 1 of the next game
+cycle; innings break: innings 2 over 1), with `game_no` stamped from
+server state, never the client. Arbitrary future overs are rejected
+with 409 naming the open over. The window is computed from persisted
+balls inside the locked submission transaction, and an over is locked
+as soon as any delivery row exists for it — a first-delivery wide or
+no-ball locks it even though the legal-ball count does not move, so
+"over started" is never derived from legalBalls modulo 6. The
+frontend renders `GET /predictions/window` (server-computed) and
+refreshes it after ball bursts and on 409; it never re-derives the
+window. One prediction per user per
+`(match, game, innings, over)`, enforced by the database unique
+constraint; duplicates and locked overs return 409.
+
+Locking race: submission runs inside the simulator's in-process tick
+mutex (`withTickLock`, the same mutex that serializes commit+broadcast)
+and locks the `simulator_state` row (`SELECT ... FOR UPDATE`) in its
+transaction — the same row every tick locks. Whichever side goes
+second re-reads state and validates against it, so a prediction is
+never accepted for an over whose first ball already committed. The
+mutex covers the single-process deployment (and is what the race test
+exercises, since pg-mem does not block on row locks); the row lock is
+the cross-process guard on real PostgreSQL.
+
+Settlement is inside the tick transaction, atomic with the ball that
+completes the over (6 legal balls) or ends the innings mid-over
+(all out, target reached, overs done): actual runs including extras,
+correct bucket 10, adjacent 3, otherwise 0, `actual_runs` recorded
+(migration 002). The `points IS NULL` guard makes re-settlement a
+no-op. Void rule: a prediction for the immediate over of an innings that ends
+before that over starts settles void at 0 with `actual_runs` null, so nothing pends
+forever and the leaderboard never hangs. After commit, the publish
+path broadcasts the ball first and then `{"type":"leaderboard",...}`
+(only when that ball settled something), inside the same mutex, so
+ordering is guaranteed. Leaderboard: users with at least one settled
+prediction, top 100, total points desc, correct count desc, user id
+asc, sequential ranks. `GET /predictions/me` returns the caller's own
+history across game cycles.
 
 ## AI design (Phase 6)
 

@@ -7,13 +7,12 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phase 3 (v2 review fixes) code complete in the development
-> environment, pending verification on the participant's laptop — live
-> match simulator (one
-> delivery every 2.5 seconds), deterministic scorecard, matches/balls/
-> scorecard/simulate endpoints, template commentary on every ball, and
-> native WebSocket broadcast with reconnect replay. Predictions, chat
-> and AI commentary arrive in later phases and are not built yet.
+> Status: Phase 4 code complete in the development environment,
+> pending verification on the participant's laptop — live match
+> simulator (one delivery every 2.5 seconds), deterministic scorecard,
+> native WebSocket broadcast with reconnect replay, and predictions
+> with a live leaderboard. Chat and AI commentary arrive in later
+> phases and are not built yet.
 
 ## Stack
 
@@ -58,10 +57,13 @@ accidentally stop the always-live demo during evaluation.
 | `GET /api/matches/:id/balls?since=seq` | public | `{"balls":[...]}` ascending, EVERY ball after `seq` when no `limit` is given (server pages internally, never truncates); explicit `limit` honoured exactly |
 | `GET /api/matches/:id/scorecard` | public | deterministic scorecard derived from persisted balls |
 | `POST /api/matches/:id/simulate` | admin | exactly one immediate ball; can never pause the demo |
+| `POST /api/matches/:id/predictions` | any logged-in user | `{innings, over, bucket}` with bucket `0-5`/`6-10`/`11+`; immediate upcoming over only (arbitrary future overs rejected); locks on the first delivery of that over, wide/no-ball included; one per user per over; 409 if locked or duplicate |
+| `GET /api/matches/:id/predictions/window` | public | the one immediate upcoming over, computed server-side from persisted deliveries |
+| `GET /api/matches/:id/predictions/me` | logged-in user | own prediction history, newest first |
+| `GET /api/matches/:id/leaderboard` | public | top 100, points desc, correct count desc, user id asc |
 | `WS /ws?matchId=demo&since=seq` | public | `connected`, replayed balls `{"type":"ball","seq":...}` ascending, `replay_complete`, then live balls |
 
-Later phases add predictions, leaderboard, chat and ask without
-changing these contracts.
+Later phases add chat and ask without changing these contracts.
 
 ## Real-time feed (Phase 3)
 
@@ -91,6 +93,41 @@ closes slow consumers whose unsent buffer exceeds ~1 MB (they recover
 by reconnecting and replaying). Connection status (Live /
 Reconnecting / Disconnected) is shown in the UI.
 
+## Predictions (Phase 4)
+
+Any logged-in user (fan or admin) predicts how many runs the
+immediate upcoming over will make: bucket `0-5`, `6-10` or `11+`.
+Only that one over is open (before the first ball: over 1; mid-over:
+the next over; between overs: the over about to start; over 20 of
+innings 1 opens innings 2 over 1, and over 20 of innings 2 opens the
+next game) — arbitrary future overs are rejected with 409. The
+window is computed from persisted deliveries inside the same locked
+transaction that inserts the prediction, so an over locks the moment
+its first delivery commits, including a wide or no-ball (which does
+not change the legal-ball count, so the lock never relies on
+legal-balls modulo arithmetic). Submission is serialized against the
+simulator (in-process tick mutex plus the `simulator_state` row lock
+in both transactions), so a late prediction is rejected with 409 by
+transaction ordering, never by UI timing. The frontend renders the
+server-computed window from `GET /predictions/window` and never
+re-derives it.
+`game_no` always comes from server state. One prediction per user per
+over, enforced by a database unique constraint.
+
+Settlement runs inside the tick transaction that completes the over —
+or ends the innings mid-over — scoring on actual runs including
+extras: correct bucket 10 points, adjacent bucket 3, otherwise 0.
+If the innings ends before the predicted immediate over is bowled, that
+prediction settles void at 0 points (`actual_runs` stays null) instead
+of pending forever. Settlement is idempotent (`points IS NULL` guard).
+After settlement the server broadcasts `{"type":"leaderboard",...}`
+over the WebSocket, always after the ball that caused it. The
+leaderboard lists users with at least one settled prediction (top
+100), ordered by total points, then correct count, then user id.
+Migration `002_prediction_actual_runs.sql` adds `actual_runs` so
+history can show what the over actually made; run `npm run migrate`
+after updating.
+
 ## Tests
 
 ```bash
@@ -114,7 +151,17 @@ max 34.7ms across local runs, missed 0, duplicates 0 — deployed numbers are
 measured in Phase 8). Phase 3 v2 also tests the balls endpoint
 returning all 505 seeded balls with no explicit limit, client
 gap-recovery failure/incomplete-page handling, and simulator lease
-release on graceful shutdown. Phase 2 adds pure cricket-engine tests
+release on graceful shutdown. Phase 4 adds prediction tests: auth and
+validation, locked-over and duplicate rejection, concurrent duplicates
+(exactly one succeeds), future-over rejection, first-delivery wide and
+no-ball locking, the prediction-vs-over-start lock race (first delivery
+a wide), window-endpoint states,
+settlement scoring including extras, partial-over settlement on
+all-out and on target reached, void when the innings ends before the
+predicted immediate over starts, idempotent
+re-settlement, leaderboard tie-breaks, history isolation across game
+cycles, and the leaderboard WebSocket broadcast arriving after the
+settling ball. Phase 2 adds pure cricket-engine tests
 (strike rotation, wides/no-balls, bowler rotation limits, all-out,
 target/chase, tie, new game cycle) and API tests for matches, balls
 replay across sequence gaps, scorecard shape and simulate auth

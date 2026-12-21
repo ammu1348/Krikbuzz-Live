@@ -136,7 +136,52 @@ export interface WsReplayCompleteMessage {
   lastSeq: number;
 }
 
+/** Sent after prediction settlement changes the leaderboard. */
+export interface WsLeaderboardMessage {
+  type: "leaderboard";
+  matchId: string;
+  leaderboard: LeaderboardEntry[];
+}
+
 export type WsServerMessage =
   | BallEvent
   | WsConnectedMessage
-  | WsReplayCompleteMessage;
+  | WsReplayCompleteMessage
+  | WsLeaderboardMessage;
+
+export type PredictionBucket = "0-5" | "6-10" | "11+";
+
+export interface Prediction {
+  id: string;
+  userId: string;
+  matchId: string;
+  gameNo: number;
+  innings: number;
+  over: number;
+  bucket: PredictionBucket;
+  /** null while pending; 10 correct, 3 adjacent, 0 otherwise/void. */
+  points: number | null;
+  /** Actual runs in the over; null while pending or when void. */
+  actualRuns: number | null;
+  settledAt: string | null;
+  createdAt: string;
+}
+
+/** The one over open for prediction, as computed by the server. */
+export interface PredictionWindow {
+  gameNo: number;
+  innings: number;
+  over: number;
+  /** True only if a delivery for this over already exists (locked). */
+  locked: boolean;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  totalPoints: number;
+  correctCount: number;
+  adjacentCount: number;
+  settledCount: number;
+}

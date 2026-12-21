@@ -11,6 +11,10 @@ import {
   type Squads
 } from "./engine.js";
 import { templateCommentary } from "./commentary.js";
+import {
+  settleInningsEndWithinTx,
+  settleOverWithinTx
+} from "../predictions/predictions.js";
 
 export type TickResult =
   | {
@@ -22,12 +26,19 @@ export type TickResult =
        * test measures commit -> client receipt against this value.
        */
       committedAtMs: number;
+      /** Predictions settled by this ball (over/innings end), if any. */
+      settledCount: number;
     }
   | { status: "skipped"; reason: "lease_held_by_other" | "version_conflict" };
 
+export interface PublishMeta {
+  settledCount: number;
+}
+
 export type PublishBall = (
   ball: BallEvent,
-  committedAtMs: number
+  committedAtMs: number,
+  meta?: PublishMeta
 ) => void | Promise<void>;
 
 export interface SimulatorService {
@@ -43,6 +54,13 @@ export interface SimulatorService {
    * will never exist. The mutex has no such deadlock.
    */
   tickAndPublish(matchId: string, publish: PublishBall): Promise<TickResult>;
+  /**
+   * Run `fn` inside the same mutex that serializes tick+publish.
+   * Prediction submission uses this so it can never interleave with a
+   * tick that is starting the predicted over (the DB row lock in both
+   * transactions is the cross-process guard).
+   */
+  withTickLock<T>(fn: () => Promise<T>): Promise<T>;
   /**
    * Release the simulator lease if (and only if) this instance owns it,
    * so a restarted process can tick immediately instead of waiting for
@@ -246,6 +264,29 @@ export function createSimulatorService(deps: {
           [seq]
         );
 
+        // Phase 4 settlement, atomic with the ball insert: completing
+        // an over settles its predictions on actual runs (extras
+        // included); ending the innings settles the partial over and
+        // voids future-over predictions at 0. Idempotent via the
+        // points IS NULL guard in the settlement queries.
+        let settledCount = 0;
+        const overComplete = ball.isLegal && ball.legalBallNoInOver === 6;
+        if (transition.endedInnings) {
+          settledCount = await settleInningsEndWithinTx(client, {
+            matchId,
+            gameNo: ball.gameNo,
+            innings: ball.inningsNo,
+            lastOverBowled: ball.overNo
+          });
+        } else if (overComplete) {
+          settledCount = await settleOverWithinTx(client, {
+            matchId,
+            gameNo: ball.gameNo,
+            innings: ball.inningsNo,
+            over: ball.overNo
+          });
+        }
+
         if (transition.endedInnings) {
           await client.query(
             `UPDATE innings SET status = 'completed'
@@ -298,6 +339,7 @@ export function createSimulatorService(deps: {
         return {
           status: "ball",
           committedAtMs,
+          settledCount,
           ball: rowToBallEvent({
             seq,
             match_id: ball.matchId,
@@ -343,12 +385,15 @@ export function createSimulatorService(deps: {
   return {
     tick,
     ownerId,
+    withTickLock: withPublishLock,
 
     tickAndPublish(matchId, publish) {
       return withPublishLock(async () => {
         const result = await tick(matchId);
         if (result.status === "ball") {
-          await publish(result.ball, result.committedAtMs);
+          await publish(result.ball, result.committedAtMs, {
+            settledCount: result.settledCount
+          });
         }
         return result;
       });

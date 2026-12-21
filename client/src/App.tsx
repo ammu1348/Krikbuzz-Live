@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import type { BallEvent, Scorecard, WsServerMessage } from "../../shared/types";
+import type {
+  BallEvent,
+  LeaderboardEntry,
+  Prediction,
+  PredictionBucket,
+  PredictionWindow,
+  PublicUser,
+  Scorecard,
+  WsServerMessage
+} from "../../shared/types";
 import { LiveFeedTracker } from "./lib/liveFeed";
 
 type ConnectionStatus = "connecting" | "live" | "reconnecting" | "disconnected";
@@ -23,6 +32,29 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [recentBalls, setRecentBalls] = useState<BallEvent[]>([]);
+  // Phase 4: minimal auth + predictions + leaderboard (full UI Phase 7).
+  const [user, setUser] = useState<PublicUser | null>(() => {
+    try {
+      const saved = window.localStorage.getItem("krikbuzz_user");
+      return saved ? (JSON.parse(saved) as PublicUser) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [myPredictions, setMyPredictions] = useState<Prediction[]>([]);
+  const [predictMessage, setPredictMessage] = useState<string | null>(null);
+  // Server-computed immediate upcoming over. The client never derives
+  // this from legalBalls: a first-delivery wide/no-ball locks an over
+  // without changing legalBalls, so only the server (reading
+  // persisted deliveries) can state the window correctly.
+  const [predictionWindow, setPredictionWindow] =
+    useState<PredictionWindow | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -34,6 +66,19 @@ export default function App() {
     // fetch can never apply balls out of order.
     let chain: Promise<void> = Promise.resolve();
 
+    async function refreshPredictionWindow() {
+      try {
+        const res = await fetch("/api/matches/demo/predictions/window");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          predictionWindow: PredictionWindow;
+        };
+        if (!cancelled) setPredictionWindow(data.predictionWindow);
+      } catch {
+        // Keep the last known window; submission revalidates server-side.
+      }
+    }
+
     async function refreshScorecard() {
       try {
         const res = await fetch("/api/matches/demo/scorecard");
@@ -42,6 +87,10 @@ export default function App() {
         if (cancelled) return;
         setScorecard(card);
         setError(null);
+        // Every ball can move/lock the window (first delivery of an
+        // over locks it, extras included), so refresh it with the
+        // scorecard after each ball burst.
+        void refreshPredictionWindow();
       } catch {
         if (!cancelled) setError("API not reachable — is the server running?");
       }
@@ -96,6 +145,11 @@ export default function App() {
         if (message.type === "ball") {
           const ball = message;
           chain = chain.then(() => tracker.handle(ball)).then(() => undefined);
+        } else if (message.type === "leaderboard") {
+          if (!cancelled) {
+            setLeaderboard(message.leaderboard);
+            void refreshMine();
+          }
         } else if (message.type === "replay_complete") {
           if (!cancelled) {
             setStatus("live");
@@ -117,6 +171,34 @@ export default function App() {
       ws.onerror = () => ws?.close();
     }
 
+    async function refreshMine() {
+      const token = window.localStorage.getItem("krikbuzz_token");
+      if (!token) return;
+      try {
+        const res = await fetch("/api/matches/demo/predictions/me", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { predictions: Prediction[] };
+        if (!cancelled) setMyPredictions(data.predictions);
+      } catch {
+        // Panel simply keeps its last known state.
+      }
+    }
+
+    async function refreshLeaderboard() {
+      try {
+        const res = await fetch("/api/matches/demo/leaderboard");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          leaderboard: LeaderboardEntry[];
+        };
+        if (!cancelled) setLeaderboard(data.leaderboard);
+      } catch {
+        // Panel simply keeps its last known state.
+      }
+    }
+
     async function start() {
       try {
         const res = await fetch("/api/matches/demo/scorecard");
@@ -133,6 +215,9 @@ export default function App() {
             : 0
         );
         setError(null);
+        void refreshPredictionWindow();
+        void refreshLeaderboard();
+        void refreshMine();
         connect();
       } catch {
         if (cancelled) return;
@@ -150,6 +235,97 @@ export default function App() {
       ws?.close();
     };
   }, []);
+
+  async function submitAuth(event: React.FormEvent) {
+    event.preventDefault();
+    setAuthError(null);
+    try {
+      const res = await fetch(`/api/auth/${authMode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          authMode === "signup"
+            ? { name: authName, email: authEmail, password: authPassword }
+            : { email: authEmail, password: authPassword }
+        )
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "Login failed");
+      }
+      window.localStorage.setItem("krikbuzz_token", data.token);
+      window.localStorage.setItem("krikbuzz_user", JSON.stringify(data.user));
+      setUser(data.user as PublicUser);
+      setAuthPassword("");
+      const mineRes = await fetch("/api/matches/demo/predictions/me", {
+        headers: { Authorization: `Bearer ${data.token}` }
+      });
+      if (mineRes.ok) {
+        const mine = (await mineRes.json()) as { predictions: Prediction[] };
+        setMyPredictions(mine.predictions);
+      }
+    } catch (error) {
+      setAuthError(
+        error instanceof Error ? error.message : "Something went wrong"
+      );
+    }
+  }
+
+  function logout() {
+    window.localStorage.removeItem("krikbuzz_token");
+    window.localStorage.removeItem("krikbuzz_user");
+    setUser(null);
+    setMyPredictions([]);
+    setPredictMessage(null);
+  }
+
+  // The immediate upcoming over, exactly as the server computed it
+  // from persisted deliveries. Locked/absent window = no buttons.
+  const nextTarget =
+    predictionWindow && !predictionWindow.locked
+      ? { innings: predictionWindow.innings, over: predictionWindow.over }
+      : null;
+
+  async function submitPrediction(bucket: PredictionBucket) {
+    const token = window.localStorage.getItem("krikbuzz_token");
+    if (!token || !nextTarget) return;
+    setPredictMessage(null);
+    try {
+      const res = await fetch("/api/matches/demo/predictions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ ...nextTarget, bucket })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "Prediction failed");
+      }
+      setPredictMessage(
+        `Prediction saved: innings ${nextTarget.innings}, over ${nextTarget.over}, ${bucket} runs.`
+      );
+      setMyPredictions((previous) => [data.prediction, ...previous]);
+    } catch (error) {
+      setPredictMessage(
+        error instanceof Error ? error.message : "Prediction failed"
+      );
+      // The over may have just locked (first delivery committed):
+      // pull the server's current window so the panel moves on.
+      try {
+        const res = await fetch("/api/matches/demo/predictions/window");
+        if (res.ok) {
+          const data = (await res.json()) as {
+            predictionWindow: PredictionWindow;
+          };
+          setPredictionWindow(data.predictionWindow);
+        }
+      } catch {
+        // Message above already explains the rejection honestly.
+      }
+    }
+  }
 
   const current = scorecard?.currentInnings;
   const match = scorecard?.match;
@@ -246,6 +422,160 @@ export default function App() {
             </ul>
           </div>
         )}
+
+        <div className="mt-10 rounded-2xl bg-surface p-6">
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-emerald2">
+            Predict the next over
+          </h2>
+          {!user && (
+            <form onSubmit={submitAuth} className="mt-4 grid gap-3">
+              <p className="text-ivory/80">
+                {authMode === "signup"
+                  ? "Create a free account to predict."
+                  : "Log in to predict."}
+              </p>
+              {authMode === "signup" && (
+                <label className="grid gap-1 text-sm">
+                  Name
+                  <input
+                    className="rounded bg-pitch px-3 py-2 text-ivory"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    required
+                    autoComplete="name"
+                  />
+                </label>
+              )}
+              <label className="grid gap-1 text-sm">
+                Email
+                <input
+                  className="rounded bg-pitch px-3 py-2 text-ivory"
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  required
+                  autoComplete="email"
+                />
+              </label>
+              <label className="grid gap-1 text-sm">
+                Password
+                <input
+                  className="rounded bg-pitch px-3 py-2 text-ivory"
+                  type="password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  autoComplete={
+                    authMode === "signup" ? "new-password" : "current-password"
+                  }
+                />
+              </label>
+              {authError && <p className="text-wicket">{authError}</p>}
+              <div className="flex gap-3">
+                <button
+                  type="submit"
+                  className="rounded-full bg-emerald2 px-5 py-2 font-semibold text-pitch"
+                >
+                  {authMode === "signup" ? "Sign up" : "Log in"}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full border border-ivory/40 px-5 py-2"
+                  onClick={() =>
+                    setAuthMode(authMode === "signup" ? "login" : "signup")
+                  }
+                >
+                  {authMode === "signup"
+                    ? "Already have an account? Log in"
+                    : "New here? Sign up"}
+                </button>
+              </div>
+            </form>
+          )}
+          {user && (
+            <div className="mt-4">
+              <p className="text-ivory/80">
+                Signed in as {user.name} ({user.role}).{" "}
+                <button type="button" className="underline" onClick={logout}>
+                  Log out
+                </button>
+              </p>
+              {nextTarget ? (
+                <>
+                  <p className="mt-3">
+                    How many runs in innings {nextTarget.innings}, over{" "}
+                    {nextTarget.over}? Correct bucket earns 10 points,
+                    adjacent bucket 3.
+                  </p>
+                  <div className="mt-3 flex gap-3">
+                    {(["0-5", "6-10", "11+"] as PredictionBucket[]).map(
+                      (bucket) => (
+                        <button
+                          key={bucket}
+                          type="button"
+                          className="rounded-full border border-emerald2 px-5 py-2 font-semibold text-emerald2"
+                          onClick={() => void submitPrediction(bucket)}
+                          aria-label={`Predict ${bucket} runs in over ${nextTarget.over}`}
+                        >
+                          {bucket}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="mt-3 text-ivory/70">
+                  No over is open for prediction right now.
+                </p>
+              )}
+              {predictMessage && (
+                <p className="mt-3 text-trophy" role="status">
+                  {predictMessage}
+                </p>
+              )}
+              <h3 className="mt-6 text-sm font-semibold uppercase tracking-widest text-emerald2">
+                My predictions
+              </h3>
+              <ul className="mt-2 space-y-1 text-ivory/90">
+                {myPredictions.slice(0, 10).map((prediction) => (
+                  <li key={prediction.id}>
+                    Game {prediction.gameNo} · Innings {prediction.innings} ·
+                    Over {prediction.over} · Picked {prediction.bucket} ·{" "}
+                    {prediction.points === null
+                      ? "Pending"
+                      : prediction.actualRuns === null
+                        ? `Void (innings ended) · ${prediction.points} pts`
+                        : `Over made ${prediction.actualRuns} · ${prediction.points} pts`}
+                  </li>
+                ))}
+                {myPredictions.length === 0 && (
+                  <li className="text-ivory/60">No predictions yet.</li>
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-10 rounded-2xl bg-surface p-6">
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-emerald2">
+            Leaderboard
+          </h2>
+          {leaderboard.length === 0 ? (
+            <p className="mt-3 text-ivory/60">
+              No settled predictions yet — be the first on the board.
+            </p>
+          ) : (
+            <ol className="mt-3 space-y-1 text-ivory/90">
+              {leaderboard.map((entry) => (
+                <li key={entry.userId}>
+                  {entry.rank}. {entry.name} — {entry.totalPoints} pts (
+                  {entry.correctCount} correct, {entry.settledCount} settled)
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
 
         {!match && !error && (
           <p className="mt-8 inline-block rounded-full border border-emerald2 px-4 py-2 text-sm">

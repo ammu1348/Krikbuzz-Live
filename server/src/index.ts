@@ -3,6 +3,7 @@ import { loadEnv } from "./config/env.js";
 import { createPool, poolQuery } from "./db/pool.js";
 import { createUserRepository } from "./db/repositories/users.js";
 import { createMatchRepository } from "./db/repositories/matches.js";
+import { createPredictionRepository } from "./predictions/predictions.js";
 import {
   createSimulatorService,
   releaseLeaseWithTimeout
@@ -19,6 +20,7 @@ if (!env.DATABASE_URL) {
 
 const pool = createPool(env.DATABASE_URL, env.NODE_ENV);
 const matches = createMatchRepository(pool);
+const predictions = createPredictionRepository(pool);
 const simulator = createSimulatorService({ pool });
 
 // Phase 3 realtime hub: rooms + replay on /ws?matchId=demo&since=seq.
@@ -26,12 +28,28 @@ const simulator = createSimulatorService({ pool });
 // broadcast through this hub, always after the DB commit.
 const hub = createRealtimeHub({ matches });
 
+// Ball first, then (only when that ball settled predictions) the
+// updated leaderboard. Both run inside the tick mutex, so clients
+// always see the ball before the leaderboard it produced.
+async function publishBall(
+  ball: Parameters<typeof hub.broadcastBall>[0],
+  _committedAtMs: number,
+  meta?: { settledCount: number }
+) {
+  hub.broadcastBall(ball);
+  if (meta && meta.settledCount > 0) {
+    const leaderboard = await predictions.leaderboard(ball.matchId);
+    hub.broadcastLeaderboard(ball.matchId, leaderboard);
+  }
+}
+
 const app = createApp({
   env,
   users: createUserRepository(poolQuery(pool)),
   matches,
   simulator,
-  onBall: (ball) => hub.broadcastBall(ball)
+  predictions,
+  onBall: publishBall
 });
 
 // Always-live demo: the simulator runs whether or not anyone is watching.
@@ -39,7 +57,7 @@ const app = createApp({
 const simulatorLoop = createSimulatorLoop({
   simulator,
   intervalMs: env.SIMULATOR_INTERVAL_MS,
-  onBall: (ball) => hub.broadcastBall(ball)
+  onBall: publishBall
 });
 if (env.SIMULATOR_ENABLED) {
   simulatorLoop.start();
