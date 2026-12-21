@@ -106,11 +106,27 @@ export function rowToState(row: any): SimulatorStateRow {
 export interface MatchRepository {
   listMatches(): Promise<MatchSummary[]>;
   getMatchSummary(matchId: string): Promise<MatchSummary | null>;
+  /** One page of balls after `since`, ascending (used by WS replay). */
   listBalls(matchId: string, since: number, limit: number): Promise<BallEvent[]>;
+  /**
+   * Every ball after `since`, ascending, assembled by paging internally
+   * so one SQL query never loads an unbounded result. `limit: null`
+   * means the contract case: return ALL missed balls, never truncated.
+   * An explicit limit is honoured exactly.
+   */
+  listBallsAfter(
+    matchId: string,
+    since: number,
+    limit: number | null
+  ): Promise<BallEvent[]>;
   getScorecard(matchId: string): Promise<Scorecard | null>;
 }
 
-export function createMatchRepository(pool: DbPool): MatchRepository {
+export function createMatchRepository(
+  pool: DbPool,
+  options?: { ballsPageSize?: number }
+): MatchRepository {
+  const ballsPageSize = options?.ballsPageSize ?? 500;
   const query: QueryFn = pool.query;
 
   async function summaryFor(matchRow: any): Promise<MatchSummary> {
@@ -151,6 +167,23 @@ export function createMatchRepository(pool: DbPool): MatchRepository {
     };
   }
 
+  async function listBallsPage(
+    matchId: string,
+    since: number,
+    limit: number
+  ): Promise<BallEvent[]> {
+    // Replay contract: every ball after `since`, ascending. Sequence
+    // gaps are legal, so this never assumes seq increments by 1.
+    const result = await query(
+      `SELECT ${BALL_COLUMNS} ${BALL_JOINS}
+       WHERE b.match_id = $1 AND b.seq > $2
+       ORDER BY b.seq ASC
+       LIMIT $3`,
+      [matchId, since, limit]
+    );
+    return result.rows.map(rowToBallEvent);
+  }
+
   return {
     async listMatches() {
       const result = await query("SELECT * FROM matches ORDER BY id");
@@ -164,17 +197,21 @@ export function createMatchRepository(pool: DbPool): MatchRepository {
       return result.rows[0] ? summaryFor(result.rows[0]) : null;
     },
 
-    async listBalls(matchId, since, limit) {
-      // Replay contract: every ball after `since`, ascending. Sequence
-      // gaps are legal, so this never assumes seq increments by 1.
-      const result = await query(
-        `SELECT ${BALL_COLUMNS} ${BALL_JOINS}
-         WHERE b.match_id = $1 AND b.seq > $2
-         ORDER BY b.seq ASC
-         LIMIT $3`,
-        [matchId, since, limit]
-      );
-      return result.rows.map(rowToBallEvent);
+    listBalls: listBallsPage,
+
+    async listBallsAfter(matchId, since, limit) {
+      const balls: BallEvent[] = [];
+      let cursor = since;
+      for (;;) {
+        const remaining = limit === null ? ballsPageSize : limit - balls.length;
+        if (remaining <= 0) break;
+        const pageSize = Math.min(ballsPageSize, remaining);
+        const page = await listBallsPage(matchId, cursor, pageSize);
+        balls.push(...page);
+        if (page.length < pageSize) break; // history exhausted
+        cursor = page[page.length - 1].seq;
+      }
+      return balls;
     },
 
     async getScorecard(matchId) {

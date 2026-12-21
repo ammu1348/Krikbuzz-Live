@@ -7,12 +7,13 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phase 2 code complete in the development environment, pending
-> verification on the participant's laptop — live match simulator (one
+> Status: Phase 3 (v2 review fixes) code complete in the development
+> environment, pending verification on the participant's laptop — live
+> match simulator (one
 > delivery every 2.5 seconds), deterministic scorecard, matches/balls/
-> scorecard/simulate endpoints, template commentary on every ball.
-> WebSocket replay, predictions, chat and AI commentary arrive in later
-> phases and are not built yet.
+> scorecard/simulate endpoints, template commentary on every ball, and
+> native WebSocket broadcast with reconnect replay. Predictions, chat
+> and AI commentary arrive in later phases and are not built yet.
 
 ## Stack
 
@@ -54,14 +55,41 @@ accidentally stop the always-live demo during evaluation.
 | `POST /api/auth/login` | public | `{email, password}` → `{token, user}` |
 | `GET /api/admin/status` | admin | role enforced on the server |
 | `GET /api/matches` | public | match list with live score summary |
-| `GET /api/matches/:id/balls?since=seq` | public | `{"balls":[...]}` ascending, every ball after `seq`; `limit` default 500, max 1000 |
+| `GET /api/matches/:id/balls?since=seq` | public | `{"balls":[...]}` ascending, EVERY ball after `seq` when no `limit` is given (server pages internally, never truncates); explicit `limit` honoured exactly |
 | `GET /api/matches/:id/scorecard` | public | deterministic scorecard derived from persisted balls |
 | `POST /api/matches/:id/simulate` | admin | exactly one immediate ball; can never pause the demo |
+| `WS /ws?matchId=demo&since=seq` | public | `connected`, replayed balls `{"type":"ball","seq":...}` ascending, `replay_complete`, then live balls |
 
-Later phases add predictions, leaderboard, chat, ask and the
-`/ws?matchId=demo&since=seq` WebSocket replay endpoint without changing
-these. (Phase 2 UI polls the scorecard every 2.5 seconds; the `/ws`
-endpoint currently only accepts connections.)
+Later phases add predictions, leaderboard, chat and ask without
+changing these contracts.
+
+## Real-time feed (Phase 3)
+
+The client loads the scorecard once over REST, remembers the last ball
+`seq`, then opens `/ws?matchId=demo&since=<lastSeq>`. The server
+registers the connection in replay mode (live balls arriving during
+replay are buffered), pages through the database with
+`seq > since ORDER BY seq` (sequence gaps are legal, so increments of
+1 are never assumed), flushes the buffer with duplicates removed by
+`seq`, and only then switches the connection to live. Balls are
+broadcast only after their database transaction commits, from both the
+auto simulator and the admin simulate endpoint. The client ignores
+duplicate seqs, and verifies any unexpected jump against
+`GET /api/matches/:id/balls?since=lastSeq` (no limit = all missed
+balls): the jump ball is applied only if that recovery page is
+complete. If recovery fails or is incomplete, `lastSeq` does not move,
+nothing is applied out of order, and after bounded retries the socket
+reconnects with `since=lastSeq` so the server replays the whole gap.
+Broadcast order is guaranteed by serializing commit+broadcast for both
+the auto simulator and admin simulate paths (one shared mutex), so
+overlapping ticks can never deliver balls out of seq order. The client
+reconnects with bounded
+exponential backoff (1s doubling to 15s, plus jitter) using
+`since=lastSeq`, so missed balls replay exactly once. The server pings
+every 30 seconds and terminates clients that stop answering, and
+closes slow consumers whose unsent buffer exceeds ~1 MB (they recover
+by reconnecting and replaying). Connection status (Live /
+Reconnecting / Disconnected) is shown in the UI.
 
 ## Tests
 
@@ -73,7 +101,20 @@ npm run build
 
 Database tests run the real migration SQL against an in-memory Postgres
 (pg-mem), including duplicate-email, prediction-uniqueness and
-sequence-gap replay checks. Phase 2 adds pure cricket-engine tests
+sequence-gap replay checks. Phase 3 adds WebSocket tests with real
+clients: replay order with no duplicates, live broadcast from the
+simulate endpoint, gap-safe replay, invalid `since`/unknown match
+rejection, reconnect replay of exactly the missed balls, a ball
+committed mid-replay delivered exactly once, replay paging, concurrent
+admin+loop ticks broadcasting strictly ascending, heartbeat cleanup of
+a dead client, and a 50-client latency test asserting every one of
+250 deliveries (50 clients x 5 balls) arrives within 1 second of its
+database commit, exactly once (local pg-mem/loopback measurement:
+max 34.7ms across local runs, missed 0, duplicates 0 — deployed numbers are
+measured in Phase 8). Phase 3 v2 also tests the balls endpoint
+returning all 505 seeded balls with no explicit limit, client
+gap-recovery failure/incomplete-page handling, and simulator lease
+release on graceful shutdown. Phase 2 adds pure cricket-engine tests
 (strike rotation, wides/no-balls, bowler rotation limits, all-out,
 target/chase, tie, new game cycle) and API tests for matches, balls
 replay across sequence gaps, scorecard shape and simulate auth

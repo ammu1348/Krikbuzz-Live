@@ -13,12 +13,43 @@ import {
 import { templateCommentary } from "./commentary.js";
 
 export type TickResult =
-  | { status: "ball"; ball: BallEvent }
+  | {
+      status: "ball";
+      ball: BallEvent;
+      /**
+       * Monotonic timestamp (performance.now) captured immediately after
+       * the COMMIT resolves, before any broadcast. The 50-client latency
+       * test measures commit -> client receipt against this value.
+       */
+      committedAtMs: number;
+    }
   | { status: "skipped"; reason: "lease_held_by_other" | "version_conflict" };
+
+export type PublishBall = (
+  ball: BallEvent,
+  committedAtMs: number
+) => void | Promise<void>;
 
 export interface SimulatorService {
   /** Generate exactly one delivery through the full DB transaction. */
   tick(matchId?: string): Promise<TickResult>;
+  /**
+   * Tick and publish as one serialized unit. Both ball-producing paths
+   * (auto loop and admin simulate) go through here, so commit+broadcast
+   * are atomic relative to each other and clients always receive balls
+   * in ascending seq order even when ticks overlap. A hub-side ordering
+   * buffer was rejected: rolled-back transactions leave legal seq gaps,
+   * so waiting for "the next seq" could stall forever on a seq that
+   * will never exist. The mutex has no such deadlock.
+   */
+  tickAndPublish(matchId: string, publish: PublishBall): Promise<TickResult>;
+  /**
+   * Release the simulator lease if (and only if) this instance owns it,
+   * so a restarted process can tick immediately instead of waiting for
+   * lease expiry. Returns true when a lease row was cleared.
+   */
+  releaseLease(matchId?: string): Promise<boolean>;
+  readonly ownerId: string;
 }
 
 const LEASE_MS = 30_000;
@@ -27,7 +58,8 @@ const LEASE_MS = 30_000;
  * One simulator tick = one database transaction:
  *   lock simulator_state row -> lease + version checks -> cricket engine
  *   -> insert ball + commentary job -> update innings/game/state -> commit.
- * Nothing is broadcast before commit (broadcasting itself is Phase 3).
+ * Nothing is broadcast before commit; callers fan the returned
+ * ball out through the realtime hub only after this resolves.
  * Restart recovery is automatic: all state lives in the database.
  */
 export function createSimulatorService(deps: {
@@ -40,8 +72,18 @@ export function createSimulatorService(deps: {
   const outcomeProvider = deps.outcomeProvider ?? (() => randomOutcome());
   const now = deps.now ?? (() => new Date());
 
-  return {
-    async tick(matchId = "demo") {
+  // Promise-chain mutex serializing tick+publish (see tickAndPublish).
+  let publishChain: Promise<unknown> = Promise.resolve();
+  function withPublishLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = publishChain.then(fn, fn);
+    publishChain = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  async function tick(matchId = "demo"): Promise<TickResult> {
       const client = await deps.pool.connect();
       try {
         await client.query("BEGIN");
@@ -251,9 +293,11 @@ export function createSimulatorService(deps: {
         }
 
         await client.query("COMMIT");
+        const committedAtMs = performance.now();
 
         return {
           status: "ball",
+          committedAtMs,
           ball: rowToBallEvent({
             seq,
             match_id: ball.matchId,
@@ -294,6 +338,65 @@ export function createSimulatorService(deps: {
       } finally {
         client.release();
       }
+  }
+
+  return {
+    tick,
+    ownerId,
+
+    tickAndPublish(matchId, publish) {
+      return withPublishLock(async () => {
+        const result = await tick(matchId);
+        if (result.status === "ball") {
+          await publish(result.ball, result.committedAtMs);
+        }
+        return result;
+      });
+    },
+
+    async releaseLease(matchId = "demo") {
+      // Owner-checked: never clear another live instance's lease.
+      const result = await deps.pool.query(
+        `UPDATE simulator_state
+         SET lease_owner = NULL, lease_expires_at = NULL
+         WHERE match_id = $1 AND lease_owner = $2`,
+        [matchId, ownerId]
+      );
+      return (result.rowCount ?? 0) > 0;
     }
   };
+}
+
+/**
+ * Release the lease during graceful shutdown, bounded by a timeout so
+ * shutdown can never hang on a stuck database. Failures are logged,
+ * not thrown: worst case the lease simply expires on its own (30s),
+ * which is the pre-v2 behaviour.
+ */
+export async function releaseLeaseWithTimeout(
+  simulator: Pick<SimulatorService, "releaseLease">,
+  timeoutMs = 3000,
+  log: (message: string) => void = console.error
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      simulator.releaseLease(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`lease release timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      })
+    ]);
+  } catch (error) {
+    log(
+      `Simulator lease release failed (it will expire on its own): ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

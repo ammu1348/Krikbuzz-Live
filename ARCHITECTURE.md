@@ -68,7 +68,7 @@ erDiagram
     matches ||--|| simulator_state : drives
 ```
 
-## Simulator and scorecard (Phase 2 — built, pending laptop verification)
+## Simulator and scorecard (Phase 2 — verified on laptop, pushed)
 
 Every 2.5 seconds (`SIMULATOR_INTERVAL_MS`) the auto simulator ticks,
 whether or not any client is connected, and ticks never overlap. One
@@ -81,8 +81,8 @@ order, bowler rotation with max 4 overs and no consecutive overs,
 innings/target/chase/tie logic, new `game_no` cycle with `seq` still
 increasing), insert the ball with immediate template commentary, insert
 a pending `commentary_jobs` row, update innings/game/state rows, then
-commit. Broadcast-after-commit arrives with the Phase 3 WebSocket hub;
-Phase 2 clients poll the scorecard. Bowler workloads and
+commit; only then do callers broadcast the ball through the Phase 3
+WebSocket hub. Bowler workloads and
 deliveries-in-over are re-derived from persisted balls each tick, so a
 server restart recovers exactly from the database. The admin
 `POST /api/matches/:id/simulate` endpoint uses the same tick path for
@@ -95,7 +95,7 @@ Simplifications (wide = 1 run/no strike change, no free-hit, generic
 dismissal types, alternating team batting first) are documented in the
 README.
 
-## WebSocket replay (Phase 3)
+## WebSocket replay (Phase 3 v2 — built, pending laptop verification)
 
 ```mermaid
 sequenceDiagram
@@ -110,10 +110,52 @@ sequenceDiagram
     S->>C: live mode
 ```
 
-The client tracks the last processed `seq`, ignores duplicates, and if it
-ever sees a jump it re-fetches `GET /api/matches/:id/balls?since=lastSeq`.
-Because sequence gaps are legal, a jump triggers verification, not panic:
-the REST response is authoritative.
+The client tracks the last processed `seq` (`client/src/lib/liveFeed.ts`),
+ignores duplicates, and if it ever sees a jump it re-fetches
+`GET /api/matches/:id/balls?since=lastSeq` with no limit (the contract
+returns all missed balls; the repository pages internally in batches of
+500 and an explicit `limit` is honoured exactly). Because sequence gaps
+are legal, a jump triggers verification, not panic: the REST response is
+authoritative. The jump ball is applied only when the recovery page is
+complete (contains the triggering seq). On failure or an incomplete
+page, `lastSeq` never advances and nothing is applied; after bounded
+retries the client reconnects with `since=lastSeq` and server replay
+redelivers the gap in order.
+
+Ordered broadcasting: the database row lock serializes commits, but an
+admin tick and an auto-loop tick could still broadcast out of order if
+one was delayed between commit and broadcast. Both paths therefore use
+`tickAndPublish`, a shared promise-chain mutex that makes
+commit+broadcast atomic relative to each other, so broadcast order
+always equals seq order. A hub-side ordering buffer was rejected:
+rolled-back transactions leave legal seq gaps, so waiting for "the next
+seq" could stall forever on a seq that will never exist.
+
+Latency: each tick records a monotonic commit timestamp immediately
+after `COMMIT`; the 50-client test asserts every delivery arrives
+within 1 second of commit (local pg-mem/loopback runs: max 34.7ms,
+250 deliveries, missed 0, duplicates 0). Graceful shutdown
+stops the loop (waiting for any in-flight tick), releases the simulator
+lease if this instance owns it (bounded 3s timeout, failure only logs),
+then closes the hub and pool — a restart ticks immediately instead of
+waiting for lease expiry.
+
+Implementation notes (`server/src/realtime/hub.ts`): upgrade requests are
+validated before acceptance — missing `matchId` or a non-integer/negative
+`since` gets HTTP 400, an unknown match gets 404, and other paths are
+destroyed. Clients join a per-match room. Replay pages the database in
+batches of 500 so a long-absent client catches up without loading every
+ball into memory; live balls arriving during replay are buffered (capped)
+and flushed deduplicated by `seq`, and broadcasts skip
+`seq <= lastSentSeq`, which also covers a ball read during replay whose
+broadcast lands after the connection went live. A 30-second ping/pong
+heartbeat terminates dead (half-open) clients, and a client whose unsent
+buffer exceeds ~1 MB is closed as a slow consumer — safe because
+reconnect replay from its last `seq` loses nothing. The client reconnects
+with bounded exponential backoff plus jitter and shows Live /
+Reconnecting / Disconnected status. Known limitation: rooms live in one
+process's memory, so multi-instance fan-out needs the Redis pub/sub
+scaling path below; a single instance is the deployment target.
 
 ## Predictions (Phase 4)
 

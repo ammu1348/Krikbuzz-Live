@@ -1,8 +1,9 @@
-import type { SimulatorService } from "./tick.js";
+import type { PublishBall, SimulatorService } from "./tick.js";
 
 export interface SimulatorLoop {
   start(): void;
-  stop(): void;
+  /** Stop the timer and wait for any in-flight tick to finish. */
+  stop(): Promise<void>;
   readonly running: boolean;
 }
 
@@ -17,22 +18,32 @@ export function createSimulatorLoop(deps: {
   simulator: SimulatorService;
   intervalMs: number;
   matchId?: string;
-  onBall?: (seq: number) => void;
+  /** Called with the committed ball, after the DB transaction. */
+  onBall?: PublishBall;
   onError?: (error: unknown) => void;
 }): SimulatorLoop {
   let timer: NodeJS.Timeout | null = null;
-  let tickInFlight = false;
+  let tickInFlight: Promise<void> | null = null;
 
   async function runTick() {
     if (tickInFlight) return; // skip this beat, never overlap
-    tickInFlight = true;
+    const tick = (async () => {
     try {
-      const result = await deps.simulator.tick(deps.matchId ?? "demo");
-      if (result.status === "ball") deps.onBall?.(result.ball.seq);
+      // Serialized with admin-triggered ticks: broadcast order always
+      // matches seq order (see tickAndPublish in tick.ts).
+      await deps.simulator.tickAndPublish(
+        deps.matchId ?? "demo",
+        deps.onBall ?? (() => undefined)
+      );
     } catch (error) {
       (deps.onError ?? ((e) => console.error("Simulator tick failed:", e)))(error);
+    }
+    })();
+    tickInFlight = tick;
+    try {
+      await tick;
     } finally {
-      tickInFlight = false;
+      if (tickInFlight === tick) tickInFlight = null;
     }
   }
 
@@ -44,9 +55,12 @@ export function createSimulatorLoop(deps: {
       timer = setInterval(() => void runTick(), deps.intervalMs);
       timer.unref?.();
     },
-    stop() {
+    async stop() {
       if (timer) clearInterval(timer);
       timer = null;
+      // Wait for an in-flight tick so shutdown lease release cannot
+      // race a tick that is about to re-acquire the lease.
+      if (tickInFlight) await tickInFlight;
     },
     get running() {
       return timer !== null;

@@ -208,3 +208,58 @@ describe("balls replay + scorecard", () => {
     expect(result.status).toBe("skipped");
   });
 });
+
+describe("balls endpoint pagination contract (Phase 3 v2)", () => {
+  it("no explicit limit returns ALL missed balls, past one internal page", async () => {
+    const before = await pool.query(
+      "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM balls"
+    );
+    const since = Number(before.rows[0].max_seq);
+
+    // Seed 505 balls directly: more than the repository's internal
+    // page size (500), so a truncating default limit would fail here.
+    for (let i = 0; i < 505; i += 1) {
+      await pool.query(
+        `INSERT INTO balls (
+           match_id, game_no, innings_no, over_no, delivery_no_in_over,
+           legal_ball_no_in_over, batter_id, non_striker_id, bowler_id,
+           runs_bat, extras_runs, total_runs, is_legal, is_wicket,
+           score_after, wickets_after, legal_balls_after,
+           commentary_text, commentary_source
+         ) VALUES ('demo', 1, 1, 1, 1, 1, 'eme-1', 'eme-2', 'har-7',
+                   1, 0, 1, TRUE, FALSE, $1, 0, 1, 'seeded', 'template')`,
+        [i]
+      );
+    }
+
+    const all = await request(app).get(`/api/matches/demo/balls?since=${since}`);
+    expect(all.status).toBe(200);
+    expect(all.body.balls).toHaveLength(505);
+    const seqs = all.body.balls.map((b: any) => b.seq);
+    expect(seqs).toEqual([...seqs].sort((a: number, b: number) => a - b));
+    expect(new Set(seqs).size).toBe(505);
+
+    // Explicit limit is honoured exactly, including past the old cap.
+    const limited = await request(app).get(
+      `/api/matches/demo/balls?since=${since}&limit=10`
+    );
+    expect(limited.body.balls).toHaveLength(10);
+    expect(limited.body.balls.map((b: any) => b.seq)).toEqual(seqs.slice(0, 10));
+
+    const bigLimit = await request(app).get(
+      `/api/matches/demo/balls?since=${since}&limit=600`
+    );
+    expect(bigLimit.body.balls).toHaveLength(505);
+
+    // since beyond the latest ball returns an empty list.
+    const empty = await request(app).get(
+      `/api/matches/demo/balls?since=${seqs[seqs.length - 1]}`
+    );
+    expect(empty.body.balls).toEqual([]);
+
+    const badLimit = await request(app).get(
+      `/api/matches/demo/balls?since=${since}&limit=0`
+    );
+    expect(badLimit.status).toBe(400);
+  }, 30000);
+});

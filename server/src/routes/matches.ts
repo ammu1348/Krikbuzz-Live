@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import type { MatchRepository } from "../db/repositories/matches.js";
-import type { SimulatorService } from "../simulator/tick.js";
+import type { PublishBall, SimulatorService } from "../simulator/tick.js";
 
 function parseNonNegativeInt(value: unknown): number | null {
   if (value === undefined) return 0;
@@ -14,6 +14,8 @@ export function createMatchesRouter(deps: {
   matches: MatchRepository;
   simulator: SimulatorService;
   jwtSecret: string;
+  /** Broadcast a committed ball to WebSocket clients (Phase 3). */
+  onBall?: PublishBall;
 }): Router {
   const router = Router();
 
@@ -26,27 +28,28 @@ export function createMatchesRouter(deps: {
     }
   });
 
-  // GET /api/matches/:id/balls?since=seq&limit=500
-  // Contract shape: {"balls":[...]} ascending, every ball after `since`.
-  // limit defaults to 500 and is capped at 1000 so one request stays small;
-  // clients page by passing the last received seq as the next `since`.
+  // GET /api/matches/:id/balls?since=seq[&limit=n]
+  // Contract shape: {"balls":[...]} ascending, EVERY ball after `since`.
+  // With no explicit limit the full missed history is returned (the
+  // repository pages internally; the response is never truncated).
+  // An explicit limit is honoured exactly.
   router.get("/:id/balls", async (req, res, next) => {
     try {
       const since = parseNonNegativeInt(req.query.since);
       if (since === null) {
         return res.status(400).json({ error: "since must be a non-negative integer" });
       }
-      let limit = 500;
+      let limit: number | null = null; // null = all missed balls
       if (req.query.limit !== undefined) {
         const parsed = parseNonNegativeInt(req.query.limit);
         if (parsed === null || parsed < 1) {
           return res.status(400).json({ error: "limit must be a positive integer" });
         }
-        limit = Math.min(parsed, 1000);
+        limit = parsed;
       }
       const match = await deps.matches.getMatchSummary(req.params.id);
       if (!match) return res.status(404).json({ error: "Match not found" });
-      const balls = await deps.matches.listBalls(req.params.id, since, limit);
+      const balls = await deps.matches.listBallsAfter(req.params.id, since, limit);
       return res.json({ balls });
     } catch (error) {
       return next(error);
@@ -75,7 +78,13 @@ export function createMatchesRouter(deps: {
       try {
         const match = await deps.matches.getMatchSummary(req.params.id);
         if (!match) return res.status(404).json({ error: "Match not found" });
-        const result = await deps.simulator.tick(req.params.id);
+        // tickAndPublish serializes commit+broadcast against the auto
+        // simulator loop, so clients receive balls in seq order even
+        // when an admin tick overlaps an automatic one.
+        const result = await deps.simulator.tickAndPublish(
+          req.params.id,
+          deps.onBall ?? (() => undefined)
+        );
         if (result.status === "skipped") {
           return res.status(409).json({
             error: "Simulator is owned by another instance right now",

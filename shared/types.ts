@@ -121,3 +121,22 @@ export interface Scorecard {
   innings: InningsScorecard[];
   lastBalls: BallEvent[];
 }
+
+/** First WebSocket message after a successful /ws upgrade. */
+export interface WsConnectedMessage {
+  type: "connected";
+  matchId: string;
+  since: number;
+}
+
+/** Sent after historical replay finishes; live balls follow. */
+export interface WsReplayCompleteMessage {
+  type: "replay_complete";
+  matchId: string;
+  lastSeq: number;
+}
+
+export type WsServerMessage =
+  | BallEvent
+  | WsConnectedMessage
+  | WsReplayCompleteMessage;

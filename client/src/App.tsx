@@ -1,47 +1,153 @@
-import { useEffect, useRef, useState } from "react";
-import type { BallEvent, Scorecard } from "../../shared/types";
+import { useEffect, useState } from "react";
+import type { BallEvent, Scorecard, WsServerMessage } from "../../shared/types";
+import { LiveFeedTracker } from "./lib/liveFeed";
 
-// Phase 2 placeholder: polls the scorecard REST endpoint every 2.5 seconds.
-// The real-time WebSocket feed replaces polling in Phase 3, and the full
-// five-page UI arrives in Phase 7. English UI text, simulated match clearly
-// labelled, fictional teams and players.
+type ConnectionStatus = "connecting" | "live" | "reconnecting" | "disconnected";
+
+const STATUS_LABEL: Record<ConnectionStatus, string> = {
+  connecting: "Connecting…",
+  live: "Live",
+  reconnecting: "Reconnecting…",
+  disconnected: "Disconnected"
+};
+
+// Phase 3 placeholder: initial scorecard over REST, then live balls over
+// a native WebSocket (/ws?matchId=demo&since=lastSeq). Ordering and gap
+// recovery live in lib/liveFeed.ts: lastSeq never advances past a
+// possibly-missed ball — a jump is verified against the REST balls
+// endpoint (no limit = all missed balls), and if recovery fails the
+// socket reconnects with since=lastSeq so the server replays the gap.
+// Reconnect uses bounded exponential backoff. Full UI arrives in Phase 7.
 export default function App() {
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const lastSeq = useRef(0);
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [recentBalls, setRecentBalls] = useState<BallEvent[]>([]);
 
   useEffect(() => {
     let cancelled = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | undefined;
+    let scorecardTimer: number | undefined;
+    let attempt = 0;
+    // Ball handling is serialized through this chain so a gap-fill REST
+    // fetch can never apply balls out of order.
+    let chain: Promise<void> = Promise.resolve();
 
-    async function refresh() {
+    async function refreshScorecard() {
       try {
-        const [cardRes, ballsRes] = await Promise.all([
-          fetch("/api/matches/demo/scorecard"),
-          fetch(`/api/matches/demo/balls?since=${lastSeq.current}&limit=100`)
-        ]);
-        if (!cardRes.ok || !ballsRes.ok) throw new Error("API error");
-        const card = (await cardRes.json()) as Scorecard;
-        const ballsData = (await ballsRes.json()) as { balls: BallEvent[] };
+        const res = await fetch("/api/matches/demo/scorecard");
+        if (!res.ok) throw new Error("API error");
+        const card = (await res.json()) as Scorecard;
         if (cancelled) return;
         setScorecard(card);
         setError(null);
-        if (ballsData.balls.length > 0) {
-          lastSeq.current = ballsData.balls[ballsData.balls.length - 1].seq;
-          setRecentBalls((previous) =>
-            [...previous, ...ballsData.balls].slice(-12)
-          );
-        }
       } catch {
         if (!cancelled) setError("API not reachable — is the server running?");
       }
     }
 
-    void refresh();
-    const timer = setInterval(() => void refresh(), 2500);
+    // Coalesce bursts (e.g. replay) into one scorecard refetch.
+    function scheduleScorecardRefresh() {
+      window.clearTimeout(scorecardTimer);
+      scorecardTimer = window.setTimeout(() => void refreshScorecard(), 300);
+    }
+
+    const tracker = new LiveFeedTracker({
+      fetchMissed: async (since) => {
+        // No limit: the contract returns ALL missed balls.
+        const res = await fetch(`/api/matches/demo/balls?since=${since}`);
+        if (!res.ok) throw new Error("balls recovery failed");
+        const data = (await res.json()) as { balls: BallEvent[] };
+        return data.balls;
+      },
+      apply: (ball) => {
+        setRecentBalls((previous) => [...previous, ball].slice(-12));
+        scheduleScorecardRefresh();
+      },
+      onRecoveryFailed: () => {
+        // lastSeq did not move; closing triggers reconnect replay
+        // from since=lastSeq, which redelivers the whole gap.
+        if (!cancelled) setStatus("reconnecting");
+        ws?.close();
+      }
+    });
+
+    function connect() {
+      if (cancelled) return;
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      tracker.resume();
+      ws = new WebSocket(
+        `${protocol}//${window.location.host}/ws?matchId=demo&since=${tracker.lastSeq}`
+      );
+
+      ws.onopen = () => {
+        attempt = 0;
+        if (!cancelled) setStatus("connecting"); // until replay completes
+      };
+
+      ws.onmessage = (event) => {
+        let message: WsServerMessage;
+        try {
+          message = JSON.parse(event.data as string) as WsServerMessage;
+        } catch {
+          return;
+        }
+        if (message.type === "ball") {
+          const ball = message;
+          chain = chain.then(() => tracker.handle(ball)).then(() => undefined);
+        } else if (message.type === "replay_complete") {
+          if (!cancelled) {
+            setStatus("live");
+            setError(null);
+          }
+          void refreshScorecard();
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        setStatus("reconnecting");
+        // Bounded exponential backoff with jitter: 1s, 2s, 4s … max 15s.
+        const delay = Math.min(1000 * 2 ** attempt, 15_000) + Math.random() * 500;
+        attempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+
+      ws.onerror = () => ws?.close();
+    }
+
+    async function start() {
+      try {
+        const res = await fetch("/api/matches/demo/scorecard");
+        if (!res.ok) throw new Error("API error");
+        const card = (await res.json()) as Scorecard;
+        if (cancelled) return;
+        setScorecard(card);
+        setRecentBalls(card.lastBalls.slice(-12));
+        // Seed the tracker at the scorecard's newest ball; the socket
+        // then replays only what happens after this point.
+        tracker.seed(
+          card.lastBalls.length > 0
+            ? card.lastBalls[card.lastBalls.length - 1].seq
+            : 0
+        );
+        setError(null);
+        connect();
+      } catch {
+        if (cancelled) return;
+        setStatus("disconnected");
+        setError("API not reachable — is the server running?");
+        reconnectTimer = window.setTimeout(() => void start(), 2500);
+      }
+    }
+
+    void start();
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      window.clearTimeout(reconnectTimer);
+      window.clearTimeout(scorecardTimer);
+      ws?.close();
     };
   }, []);
 
@@ -62,8 +168,20 @@ export default function App() {
           simulated ball by ball.
         </p>
 
+        <p
+          className={`mt-8 inline-block rounded-full border px-4 py-2 text-sm ${
+            status === "live"
+              ? "border-emerald2 text-emerald2"
+              : "border-trophy text-trophy"
+          }`}
+          role="status"
+        >
+          {status === "live" ? "● " : "○ "}
+          {STATUS_LABEL[status]}
+        </p>
+
         {error && (
-          <p className="mt-8 inline-block rounded-full border border-wicket px-4 py-2 text-sm">
+          <p className="ml-3 mt-8 inline-block rounded-full border border-wicket px-4 py-2 text-sm">
             {error}
           </p>
         )}
