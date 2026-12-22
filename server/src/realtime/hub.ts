@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import type { BallEvent, LeaderboardEntry } from "../../../shared/types.js";
+import type { BallEvent, ChatMessage, LeaderboardEntry } from "../../../shared/types.js";
 import type { MatchRepository } from "../db/repositories/matches.js";
 
 /**
@@ -47,6 +47,11 @@ export interface RealtimeHub {
    * seq ordering, and the client also refetches it on load.
    */
   broadcastLeaderboard(matchId: string, leaderboard: LeaderboardEntry[]): void;
+  /**
+   * Broadcast one approved, already-persisted chat message to its
+   * match room. Blocked messages never reach this function.
+   */
+  broadcastChat(message: ChatMessage): void;
   /** Connected clients, optionally for one match. */
   clientCount(matchId?: string): number;
   /** Stop heartbeat, terminate clients, close the WS server. */
@@ -164,13 +169,9 @@ export function createRealtimeHub(deps: {
     }
   }
 
-  function broadcastLeaderboard(
-    matchId: string,
-    leaderboard: LeaderboardEntry[]
-  ) {
+  function broadcastToRoom(matchId: string, payload: string) {
     const room = rooms.get(matchId);
     if (!room) return;
-    const payload = JSON.stringify({ type: "leaderboard", matchId, leaderboard });
     for (const client of [...room]) {
       if (client.ws.readyState !== WebSocket.OPEN) {
         removeClient(client);
@@ -182,6 +183,23 @@ export function createRealtimeHub(deps: {
       }
       client.ws.send(payload);
     }
+  }
+
+  function broadcastLeaderboard(
+    matchId: string,
+    leaderboard: LeaderboardEntry[]
+  ) {
+    broadcastToRoom(
+      matchId,
+      JSON.stringify({ type: "leaderboard", matchId, leaderboard })
+    );
+  }
+
+  function broadcastChat(message: ChatMessage) {
+    broadcastToRoom(
+      message.matchId,
+      JSON.stringify({ type: "chat", matchId: message.matchId, message })
+    );
   }
 
   async function replay(client: ClientState, since: number) {
@@ -305,6 +323,7 @@ export function createRealtimeHub(deps: {
 
     broadcastBall,
     broadcastLeaderboard,
+    broadcastChat,
 
     clientCount(matchId) {
       if (matchId) return rooms.get(matchId)?.size ?? 0;

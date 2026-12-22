@@ -7,6 +7,15 @@ import {
   type PredictionRepository
 } from "../predictions/predictions.js";
 import type { MatchRepository } from "../db/repositories/matches.js";
+import {
+  ChatBlockedError,
+  ChatRateLimitError,
+  CHAT_HISTORY_DEFAULT_LIMIT,
+  CHAT_HISTORY_MAX_LIMIT,
+  type ChatService
+} from "../chat/chat.js";
+import { ModerationUnavailableError } from "../chat/moderation.js";
+import type { ChatMessage } from "../../../shared/types.js";
 import type { PublishBall, SimulatorService } from "../simulator/tick.js";
 
 function parseNonNegativeInt(value: unknown): number | null {
@@ -15,6 +24,11 @@ function parseNonNegativeInt(value: unknown): number | null {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
+
+const chatSchema = z.object({
+  // Trimmed length 1-500; whitespace-only is empty after trim -> 400.
+  text: z.string().trim().min(1).max(500)
+});
 
 const predictionSchema = z.object({
   innings: z.number().int().min(1).max(2),
@@ -27,6 +41,9 @@ export function createMatchesRouter(deps: {
   simulator: SimulatorService;
   jwtSecret: string;
   predictions?: PredictionRepository;
+  chat?: ChatService;
+  /** Broadcast an approved, persisted chat message (Phase 5). */
+  onChat?: (message: ChatMessage) => void;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
   onBall?: PublishBall;
 }): Router {
@@ -190,6 +207,76 @@ export function createMatchesRouter(deps: {
         return next(error);
       }
     });
+  }
+
+  // --- Phase 5: fan chat + moderation ---
+  if (deps.chat) {
+    const chat = deps.chat;
+
+    // GET /api/matches/:id/chat[?limit=n] — public read (guests can
+    // follow the chat; sending needs login). Last 100 approved
+    // messages by default, oldest first (newest last).
+    router.get("/:id/chat", async (req, res, next) => {
+      try {
+        let limit = CHAT_HISTORY_DEFAULT_LIMIT;
+        if (req.query.limit !== undefined) {
+          const parsed = parseNonNegativeInt(req.query.limit);
+          if (parsed === null || parsed < 1 || parsed > CHAT_HISTORY_MAX_LIMIT) {
+            return res.status(400).json({
+              error: `limit must be between 1 and ${CHAT_HISTORY_MAX_LIMIT}`
+            });
+          }
+          limit = parsed;
+        }
+        const match = await deps.matches.getMatchSummary(req.params.id);
+        if (!match) return res.status(404).json({ error: "Match not found" });
+        const messages = await chat.listRecent(req.params.id, limit);
+        return res.json({ messages });
+      } catch (error) {
+        return next(error);
+      }
+    });
+
+    // POST /api/matches/:id/chat {text} — contract endpoint, any
+    // logged-in user. Order: auth (401) -> validation (400) ->
+    // match (404) -> rate limit (429) -> word list -> LLM
+    // moderation (422 blocked, 503 unavailable/fail-closed) ->
+    // persist -> broadcast. Only approved messages are stored or
+    // broadcast; blocked text is never saved anywhere.
+    router.post(
+      "/:id/chat",
+      requireAuth(deps.jwtSecret),
+      async (req, res, next) => {
+        try {
+          const input = chatSchema.parse(req.body);
+          const match = await deps.matches.getMatchSummary(req.params.id);
+          if (!match) return res.status(404).json({ error: "Match not found" });
+          const message = await chat.postMessage({
+            matchId: req.params.id,
+            userId: req.user!.sub,
+            text: input.text
+          });
+          // After the DB insert: clients never see unstored messages.
+          deps.onChat?.(message);
+          return res.status(201).json({ message });
+        } catch (error) {
+          if (error instanceof ChatRateLimitError) {
+            res.setHeader("Retry-After", String(error.retryAfterSeconds));
+            return res.status(429).json({ error: error.message });
+          }
+          if (error instanceof ChatBlockedError) {
+            return res.status(422).json({ error: error.message });
+          }
+          if (error instanceof ModerationUnavailableError) {
+            return res.status(503).json({
+              error:
+                "Chat moderation is unavailable right now, so your message was not sent. Please retry in a moment."
+            });
+          }
+          return next(error);
+        }
+      }
+    );
   }
 
   return router;

@@ -17,6 +17,12 @@ const envSchema = z.object({
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).default(2500),
   // Set SIMULATOR_ENABLED=false only for tests/local debugging. The live
   // demo keeps it true so the match never stops during evaluation.
+  // LLM (Phase 5 chat moderation; Phase 6 commentary/Ask). Optional:
+  // the server boots without a key, but chat sends then fail closed
+  // with 503 instead of being silently approved. Server-only secret.
+  LLM_PROVIDER: z.string().optional(),
+  LLM_MODEL: z.string().optional(),
+  LLM_API_KEY: z.string().optional(),
   SIMULATOR_ENABLED: z
     .enum(["true", "false"])
     .default("true")

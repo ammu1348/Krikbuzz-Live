@@ -4,6 +4,8 @@ import { createPool, poolQuery } from "./db/pool.js";
 import { createUserRepository } from "./db/repositories/users.js";
 import { createMatchRepository } from "./db/repositories/matches.js";
 import { createPredictionRepository } from "./predictions/predictions.js";
+import { createChatRepository, createChatService } from "./chat/chat.js";
+import { createGeminiModerator } from "./chat/moderation.js";
 import {
   createSimulatorService,
   releaseLeaseWithTimeout
@@ -21,6 +23,22 @@ if (!env.DATABASE_URL) {
 const pool = createPool(env.DATABASE_URL, env.NODE_ENV);
 const matches = createMatchRepository(pool);
 const predictions = createPredictionRepository(pool);
+// Phase 5 fan chat: word list, then Gemini moderation (LLM_* env).
+// Without LLM_API_KEY the server still boots, but chat sends fail
+// closed with 503 — messages are never silently approved.
+const chat = createChatService({
+  repository: createChatRepository(pool),
+  moderator: createGeminiModerator({
+    provider: env.LLM_PROVIDER,
+    model: env.LLM_MODEL,
+    apiKey: env.LLM_API_KEY
+  })
+});
+if (!env.LLM_API_KEY) {
+  console.log(
+    "Chat moderation: LLM_API_KEY not set — chat sends will return 503 (fail closed)"
+  );
+}
 const simulator = createSimulatorService({ pool });
 
 // Phase 3 realtime hub: rooms + replay on /ws?matchId=demo&since=seq.
@@ -49,6 +67,8 @@ const app = createApp({
   matches,
   simulator,
   predictions,
+  chat,
+  onChat: (message) => hub.broadcastChat(message),
   onBall: publishBall
 });
 

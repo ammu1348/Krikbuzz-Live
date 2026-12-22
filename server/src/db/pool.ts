@@ -34,12 +34,40 @@ export function sslOptionsFor(
   return { rejectUnauthorized: true };
 }
 
+/**
+ * A hosted database (Neon) can drop an idle pooled connection at any
+ * time. pg reports that by emitting 'error' on the pool; with no
+ * listener Node treats it as an unhandled 'error' event and crashes
+ * the whole process (observed live on 2026-12-22: ECONNRESET on an
+ * idle client killed the server mid-match). The pool discards the
+ * dead client and opens a fresh one on the next query, so the right
+ * response is only to log it — never to throw. Exported separately
+ * so the no-crash behaviour is unit-testable with a fake emitter.
+ */
+export function attachPoolErrorHandler(
+  poolLike: { on: (event: "error", handler: (err: Error) => void) => unknown },
+  log: (message: string) => void = console.error
+): void {
+  poolLike.on("error", (err) => {
+    log(
+      `Database pool idle-client error (connection dropped; ` +
+        `pool will replace it): ${err.message}`
+    );
+  });
+}
+
 export function createPool(databaseUrl: string, nodeEnv = "development"): DbPool {
   const pool = new pg.Pool({
     connectionString: databaseUrl,
     ssl: sslOptionsFor(databaseUrl, nodeEnv),
-    max: 10
+    max: 10,
+    // TCP keep-alive so dead idle sockets are noticed sooner, and a
+    // bounded connect wait so a stalled database fails a query in
+    // 10s instead of hanging the request/tick indefinitely.
+    keepAlive: true,
+    connectionTimeoutMillis: 10_000
   });
+  attachPoolErrorHandler(pool);
 
   const wrapQuery =
     (runner: { query: (text: string, params?: any[]) => Promise<any> }): QueryFn =>

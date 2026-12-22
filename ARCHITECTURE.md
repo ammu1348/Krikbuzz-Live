@@ -95,7 +95,7 @@ Simplifications (wide = 1 run/no strike change, no free-hit, generic
 dismissal types, alternating team batting first) are documented in the
 README.
 
-## WebSocket replay (Phase 3 v2 — built, pending laptop verification)
+## WebSocket replay (Phase 3 v2 — verified on laptop, pushed)
 
 ```mermaid
 sequenceDiagram
@@ -157,7 +157,7 @@ Reconnecting / Disconnected status. Known limitation: rooms live in one
 process's memory, so multi-instance fan-out needs the Redis pub/sub
 scaling path below; a single instance is the deployment target.
 
-## Predictions (Phase 4 — built, pending laptop verification)
+## Predictions (Phase 4 — verified on laptop, pushed)
 
 Any authenticated user (fan or admin) predicts the run bucket
 (`0-5`, `6-10`, `11+`) of the immediate upcoming over only — the
@@ -203,6 +203,63 @@ prediction, top 100, total points desc, correct count desc, user id
 asc, sequential ranks. `GET /predictions/me` returns the caller's own
 history across game cycles.
 
+## Fan chat + moderation (Phase 5 — built, pending laptop verification)
+
+`POST /api/matches/:id/chat {text}` (any logged-in user) and public
+`GET /api/matches/:id/chat` (last 100 approved, oldest first,
+`?limit=1..100`). Send order: auth (401) -> Zod validation, trimmed
+1-500 chars (400) -> match exists (404) -> per-user rate limit,
+5 messages/10 seconds (429 with `Retry-After`) -> word-list check ->
+LLM moderation -> persist -> WebSocket broadcast
+`{"type":"chat","message":{...}}` to the match room. Only approved
+messages are inserted into `chat_messages` (with `game_no` from
+server state and the author name joined from `users`) or broadcast;
+blocked text is stored nowhere, and `moderation_events` keeps only
+the reason (`word_list`, `llm_<category>`, `moderation_unavailable`)
+for admin stats. No new migration was needed: the Phase 1 schema
+already had both tables.
+
+Word list (`server/src/chat/moderation.ts`): a modest deterministic
+list of obvious English/Hinglish abuse, matched on whole normalized
+tokens (lowercase, accent-stripped, leetspeak undone, repeated
+letters squeezed, spaced-out letters joined) — never substrings, so
+"class"/"assassin" style traps pass. A hit returns 422 without
+spending LLM quota. LLM step: Gemini `generateContent` (provider,
+model and key from `LLM_PROVIDER`/`LLM_MODEL`/`LLM_API_KEY`, default
+model `gemini-3.5-flash-lite`, key sent as the `x-goog-api-key`
+header, server-only), 6s `AbortController` timeout, temperature 0,
+JSON-only verdict `{allowed, category}` validated with Zod. The fan
+text travels as a JSON-encoded `{"message": ...}` data value under a
+separate system instruction that names it untrusted, so
+instruction-like text inside a message cannot approve itself.
+Abusive verdict -> 422. No key, unsupported provider, timeout, HTTP
+error (including quota), malformed or inconsistent verdict ->
+moderation unavailable -> 503 fail-closed: nothing persisted, nothing
+broadcast, never silently approved. Other providers (e.g. Groq) can
+be added behind the same `ChatModerator` interface in Phase 6; until
+then they also fail closed.
+
+Pool resilience (`server/src/db/pool.ts`): an `error` listener on
+the pg pool logs idle-client connection drops (e.g. Neon resetting
+an idle socket) instead of letting Node crash on the unhandled
+'error' event; the pool discards the dead client and reconnects on
+the next query. `keepAlive` is enabled and
+`connectionTimeoutMillis` is 10s so a stalled database fails fast.
+
+Rate-limit counting: the slot is recorded before moderation runs (so
+parallel sends cannot race past it) and counts whether the message
+is approved or blocked — otherwise abuse could probe without limit.
+A 503 is the one refund: the user did nothing wrong and must be able
+to retry after the outage. Validation/auth/match failures happen
+before the limiter and never consume budget. The limiter is
+in-process memory like the auth limiter: correct for the
+single-instance deployment, and a shared store (Redis) is the
+documented multi-instance path. Client: history loads over REST,
+live messages append over the existing WebSocket, merged and
+deduplicated by message id; text renders as React text only (never
+HTML); 422/429/503 show honest errors and keep the draft for
+edit/retry.
+
 ## AI design (Phase 6)
 
 - Commentary: asynchronous worker claims jobs in batches, requests
@@ -210,9 +267,8 @@ history across game cycles.
   numbers and numeric values, and stores the result on the ball. A
   labelled template fallback shows immediately and is replaced when the
   AI line arrives. The live feed never waits for the LLM.
-- Moderation: word-list first, then structured LLM check with a short
-  timeout. Abusive messages return 422; if moderation is unavailable the
-  message is rejected with a retry response (fail-closed).
+- Moderation: built in Phase 5 (section above) — word-list first,
+  then structured LLM check, fail-closed 503 when unavailable.
 - Ask the Match: the LLM only classifies intent into an allowlist;
   predefined parameterized SQL computes the answer, so numbers are never
   invented. Unsupported questions get an honest refusal.

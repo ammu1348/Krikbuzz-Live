@@ -136,6 +136,24 @@ export interface WsReplayCompleteMessage {
   lastSeq: number;
 }
 
+/** One approved fan-chat message (blocked text is never stored/sent). */
+export interface ChatMessage {
+  id: number;
+  matchId: string;
+  gameNo: number;
+  userId: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+/** Sent to the match room after a chat message is approved + stored. */
+export interface WsChatMessage {
+  type: "chat";
+  matchId: string;
+  message: ChatMessage;
+}
+
 /** Sent after prediction settlement changes the leaderboard. */
 export interface WsLeaderboardMessage {
   type: "leaderboard";
@@ -147,7 +165,8 @@ export type WsServerMessage =
   | BallEvent
   | WsConnectedMessage
   | WsReplayCompleteMessage
-  | WsLeaderboardMessage;
+  | WsLeaderboardMessage
+  | WsChatMessage;
 
 export type PredictionBucket = "0-5" | "6-10" | "11+";
 

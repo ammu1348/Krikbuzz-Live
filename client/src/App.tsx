@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   BallEvent,
+  ChatMessage,
   LeaderboardEntry,
   Prediction,
   PredictionBucket,
@@ -55,6 +56,31 @@ export default function App() {
   // persisted deliveries) can state the window correctly.
   const [predictionWindow, setPredictionWindow] =
     useState<PredictionWindow | null>(null);
+  // Phase 5: fan chat (history over REST, live messages over WS).
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatText, setChatText] = useState("");
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [chatSending, setChatSending] = useState(false);
+  const chatListRef = useRef<HTMLUListElement | null>(null);
+  // Only auto-scroll when the reader is already near the bottom, so
+  // reading older messages is never interrupted by a new arrival.
+  const chatNearBottomRef = useRef(true);
+
+  function mergeChatMessages(incoming: ChatMessage[]) {
+    setChatMessages((previous) => {
+      const byId = new Map(previous.map((m) => [m.id, m]));
+      for (const message of incoming) byId.set(message.id, message);
+      // History load and live broadcast can overlap; dedupe by id.
+      return [...byId.values()].sort((a, b) => a.id - b.id).slice(-100);
+    });
+  }
+
+  useEffect(() => {
+    const list = chatListRef.current;
+    if (list && chatNearBottomRef.current) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }, [chatMessages]);
 
   useEffect(() => {
     let cancelled = false;
@@ -145,6 +171,8 @@ export default function App() {
         if (message.type === "ball") {
           const ball = message;
           chain = chain.then(() => tracker.handle(ball)).then(() => undefined);
+        } else if (message.type === "chat") {
+          if (!cancelled) mergeChatMessages([message.message]);
         } else if (message.type === "leaderboard") {
           if (!cancelled) {
             setLeaderboard(message.leaderboard);
@@ -186,6 +214,17 @@ export default function App() {
       }
     }
 
+    async function refreshChat() {
+      try {
+        const res = await fetch("/api/matches/demo/chat");
+        if (!res.ok) return;
+        const data = (await res.json()) as { messages: ChatMessage[] };
+        if (!cancelled) mergeChatMessages(data.messages);
+      } catch {
+        // Panel simply keeps its last known state.
+      }
+    }
+
     async function refreshLeaderboard() {
       try {
         const res = await fetch("/api/matches/demo/leaderboard");
@@ -218,6 +257,7 @@ export default function App() {
         void refreshPredictionWindow();
         void refreshLeaderboard();
         void refreshMine();
+        void refreshChat();
         connect();
       } catch {
         if (cancelled) return;
@@ -277,6 +317,67 @@ export default function App() {
     setUser(null);
     setMyPredictions([]);
     setPredictMessage(null);
+    setChatError(null);
+  }
+
+  async function submitChat(event: React.FormEvent) {
+    event.preventDefault();
+    const token = window.localStorage.getItem("krikbuzz_token");
+    const text = chatText.trim();
+    if (!token || !text || chatSending) return;
+    setChatSending(true);
+    setChatError(null);
+    try {
+      const res = await fetch("/api/matches/demo/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ text })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // Honest per-status message; the text stays in the box so a
+        // 503/429 can simply be retried and a 422 can be edited.
+        if (res.status === 422) {
+          throw new Error("Your message was blocked by chat moderation.");
+        }
+        if (res.status === 429) {
+          throw new Error("Slow down — max 5 messages every 10 seconds.");
+        }
+        if (res.status === 503) {
+          throw new Error(
+            "Chat moderation is unavailable right now, so your message was not sent. Please retry in a moment."
+          );
+        }
+        if (res.status >= 500) {
+          // Server/proxy failure (not the 503 moderation case above):
+          // say plainly the server could not be reached.
+          throw new Error(
+            "Could not reach the server. Please retry in a moment."
+          );
+        }
+        throw new Error(data.error ?? "Message could not be sent");
+      }
+      // The WS broadcast delivers it too; merge dedupes by id.
+      mergeChatMessages([data.message as ChatMessage]);
+      setChatText("");
+      chatNearBottomRef.current = true;
+    } catch (error) {
+      // A thrown fetch (TypeError: server down / network lost) gets
+      // the same honest unreachable message; our own Errors above
+      // (422/429/503/5xx) keep their specific text.
+      setChatError(
+        error instanceof TypeError
+          ? "Could not reach the server. Please retry in a moment."
+          : error instanceof Error
+            ? error.message
+            : "Message could not be sent"
+      );
+    } finally {
+      setChatSending(false);
+    }
   }
 
   // The immediate upcoming over, exactly as the server computed it
@@ -574,6 +675,76 @@ export default function App() {
                 </li>
               ))}
             </ol>
+          )}
+        </div>
+
+
+        <div className="mt-10 rounded-2xl bg-surface p-6">
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-emerald2">
+            Fan chat
+          </h2>
+          <ul
+            ref={chatListRef}
+            className="mt-4 max-h-80 space-y-2 overflow-y-auto pr-1"
+            aria-live="polite"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              chatNearBottomRef.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            }}
+          >
+            {chatMessages.map((message) => (
+              <li key={message.id} className="text-ivory/90">
+                <span className="font-semibold text-emerald2">
+                  {message.authorName}
+                </span>{" "}
+                {/* Rendered as text only: React escapes it, so chat
+                    can never inject HTML or scripts. */}
+                <span>{message.text}</span>
+              </li>
+            ))}
+            {chatMessages.length === 0 && (
+              <li className="text-ivory/60">
+                No messages yet — say something about the match.
+              </li>
+            )}
+          </ul>
+          {user ? (
+            <form onSubmit={submitChat} className="mt-4 grid gap-2">
+              <label className="grid gap-1 text-sm">
+                Message
+                <input
+                  className="rounded bg-pitch px-3 py-2 text-ivory"
+                  value={chatText}
+                  onChange={(e) => setChatText(e.target.value)}
+                  maxLength={500}
+                  placeholder="Cheer for your team…"
+                  aria-label="Chat message"
+                />
+              </label>
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={chatSending || chatText.trim().length === 0}
+                  className="rounded-full bg-emerald2 px-5 py-2 font-semibold text-pitch disabled:opacity-50"
+                >
+                  {chatSending ? "Checking…" : "Send"}
+                </button>
+                <span className="text-sm text-ivory/60">
+                  {chatText.length}/500 · max 5 messages every 10 seconds ·
+                  every message is moderated
+                </span>
+              </div>
+              {chatError && (
+                <p className="text-wicket" role="alert">
+                  {chatError}
+                </p>
+              )}
+            </form>
+          ) : (
+            <p className="mt-4 text-ivory/80">
+              Log in above to join the chat. Reading is open to everyone.
+            </p>
           )}
         </div>
 

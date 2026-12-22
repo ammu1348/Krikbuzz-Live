@@ -7,6 +7,8 @@ import type { Env } from "./config/env.js";
 import type { UserRepository } from "./db/repositories/users.js";
 import type { MatchRepository } from "./db/repositories/matches.js";
 import type { PredictionRepository } from "./predictions/predictions.js";
+import type { ChatService } from "./chat/chat.js";
+import type { ChatMessage } from "../../shared/types.js";
 import type { PublishBall, SimulatorService } from "./simulator/tick.js";
 import { createMatchesRouter } from "./routes/matches.js";
 import { createHealthRouter } from "./routes/health.js";
@@ -20,6 +22,9 @@ export function createApp(deps: {
   matches?: MatchRepository;
   simulator?: SimulatorService;
   predictions?: PredictionRepository;
+  chat?: ChatService;
+  /** Broadcast an approved, persisted chat message (Phase 5). */
+  onChat?: (message: ChatMessage) => void;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
   onBall?: PublishBall;
 }) {
@@ -54,6 +59,8 @@ export function createApp(deps: {
         simulator: deps.simulator,
         jwtSecret: deps.env.JWT_SECRET,
         predictions: deps.predictions,
+        chat: deps.chat,
+        onChat: deps.onChat,
         onBall: deps.onBall
       })
     );

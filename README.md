@@ -7,12 +7,13 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phase 4 code complete in the development environment,
-> pending verification on the participant's laptop — live match
-> simulator (one delivery every 2.5 seconds), deterministic scorecard,
-> native WebSocket broadcast with reconnect replay, and predictions
-> with a live leaderboard. Chat and AI commentary arrive in later
-> phases and are not built yet.
+> Status: Phases 1-4 verified on the participant's laptop and pushed
+> (live match simulator, deterministic scorecard, native WebSocket
+> broadcast with reconnect replay, predictions with a live
+> leaderboard). Phase 5 fan chat with AI moderation is built and
+> tested in the development environment, pending laptop verification.
+> AI commentary and Ask the Match arrive in Phase 6 and are not built
+> yet.
 
 ## Stack
 
@@ -42,6 +43,10 @@ environment variables only.
 ## Environment variables
 
 See `.env.example`. Required: `DATABASE_URL`, `JWT_SECRET` (32+ characters).
+For live fan chat, set `LLM_API_KEY` (a Gemini key; `LLM_PROVIDER=gemini`,
+`LLM_MODEL` defaults to `gemini-3.5-flash-lite`). The key is server-only.
+Without it the server still boots, but chat sends return 503 by design
+(fail closed — messages are never approved without moderation).
 `ALLOW_SIMULATOR_PAUSE` defaults to `false` so admin controls can never
 accidentally stop the always-live demo during evaluation.
 
@@ -61,9 +66,12 @@ accidentally stop the always-live demo during evaluation.
 | `GET /api/matches/:id/predictions/window` | public | the one immediate upcoming over, computed server-side from persisted deliveries |
 | `GET /api/matches/:id/predictions/me` | logged-in user | own prediction history, newest first |
 | `GET /api/matches/:id/leaderboard` | public | top 100, points desc, correct count desc, user id asc |
+| `POST /api/matches/:id/chat` | any logged-in user | `{text}` 1-500 chars; 201 with the approved message; 422 if blocked by moderation, 429 over 5 messages/10s per user, 503 if moderation is unavailable (fail closed, message not sent) |
+| `GET /api/matches/:id/chat` | public | last 100 approved messages, oldest first (`?limit=1..100`) |
 | `WS /ws?matchId=demo&since=seq` | public | `connected`, replayed balls `{"type":"ball","seq":...}` ascending, `replay_complete`, then live balls |
 
-Later phases add chat and ask without changing these contracts.
+Phase 6 adds ask without changing these contracts. Approved chat
+messages are also broadcast on the WebSocket as `{"type":"chat",...}`.
 
 ## Real-time feed (Phase 3)
 
@@ -128,6 +136,34 @@ Migration `002_prediction_actual_runs.sql` adds `actual_runs` so
 history can show what the over actually made; run `npm run migrate`
 after updating.
 
+## Fan chat + moderation (Phase 5)
+
+Reading chat is public; sending needs login. Every send runs the same
+pipeline: per-user rate limit (5 messages per 10 seconds, server
+enforced, 429), then a deterministic word-list check (obvious English
+and Hinglish abuse, normalized for leetspeak/spacing/repeated letters,
+whole-token matching so "class shot" is safe), then structured LLM
+moderation (Gemini, 6s timeout, JSON verdict validated with Zod;
+the message text is sent as JSON data, never as instructions, so a
+message cannot approve itself). Abusive messages return 422. Only
+approved messages are stored in `chat_messages` and broadcast over
+the WebSocket; blocked text is never stored anywhere —
+`moderation_events` records only the reason. If moderation is
+unavailable (no `LLM_API_KEY`, timeout, quota, malformed verdict) the
+send fails closed with 503 and nothing is stored or broadcast;
+messages are never silently approved. Rate-limit counting: attempts
+that reach moderation count whether approved or blocked (abuse cannot
+bypass the limit), but a 503 attempt is refunded so retrying after an
+outage is not punished. The limiter is in-process memory (single
+instance); a shared store is the multi-instance scaling path. The
+word list is deliberately modest — subtler abuse is the LLM step's
+job, and free LLM quota bounds how much chat can be moderated.
+
+Database resilience: the pg pool logs idle-client errors instead of
+crashing the process when the hosted database drops a pooled
+connection (the pool replaces the dead client on the next query);
+TCP keep-alive is on and connecting is bounded to 10s.
+
 ## Tests
 
 ```bash
@@ -161,7 +197,16 @@ all-out and on target reached, void when the innings ends before the
 predicted immediate over starts, idempotent
 re-settlement, leaderboard tie-breaks, history isolation across game
 cycles, and the leaderboard WebSocket broadcast arriving after the
-settling ball. Phase 2 adds pure cricket-engine tests
+settling ball. Phase 5 adds chat tests: auth/validation/unknown
+match, approved persistence with author name and public history
+(limit/order), word-list and LLM blocks (422, nothing stored or
+broadcast, reason-only moderation events), fail-closed 503 with no
+key, rate limit (6th message 429, other user unaffected, window
+expiry, blocked attempts count, 503 attempts refunded, validation
+failures free), WebSocket broadcast of approved messages only, and
+Gemini moderator tests with a mock fetch (structured verdict, key in
+header not URL, prompt-injection text stays JSON data, malformed/
+HTTP-error/timeout verdicts unavailable). Phase 2 adds pure cricket-engine tests
 (strike rotation, wides/no-balls, bowler rotation limits, all-out,
 target/chase, tie, new game cycle) and API tests for matches, balls
 replay across sequence gaps, scorecard shape and simulate auth
@@ -195,3 +240,6 @@ the participant can explain the submitted code in the technical walkthrough.
   deployment plan and costs are documented in `ARCHITECTURE.md`.
 - AI commentary is labelled `ai` or `template` (fallback) so generated and
   deterministic lines are never confused.
+- Chat moderation needs `LLM_API_KEY`; without it (or when the LLM is
+  down/over quota) chat sends fail closed with 503. The chat rate
+  limiter is single-process memory.
