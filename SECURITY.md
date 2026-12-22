@@ -82,8 +82,10 @@ resources (no WAF/CDN on the free tier).
   authenticated and non-GET requests are never cached. Build-time
   precache: the Vite build injects the hashed JS/CSS bundle names
   and a content-derived cache version into `dist/sw.js`, so the
-  exact bundles are precached on install (offline reload works
-  after the first online visit) and each deploy's cache replaces
+  exact bundles are precached on install, so offline reload is
+  designed to work after the first online visit; this was manually
+  verified in the browser on 22 Dec 2026 (offline reload showed
+  the Offline-labelled last scorecard). Each deploy's cache replaces
   the previous one on activate.
 
 ### WebSocket
@@ -116,7 +118,9 @@ resources (no WAF/CDN on the free tier).
   rate, speed, milestone, shot/fielding detail, dismissal type…)
   are rejected, else the labelled template stays. Note the Admin
   "AI coverage" percentage only counts AI-labelled vs template
-  lines; it is not a factual-accuracy score.
+  lines; it is not a factual-accuracy score. Validation is
+  field-specific and rule-based and may miss unsupported wording
+  outside its rules; AI output is never claimed mistake-free.
 - Ask never runs LLM-written SQL; answers are deterministic
   queries. Prompt-injection/secret requests are refused.
 - Chat moderation fails closed: no key / provider error → 503,

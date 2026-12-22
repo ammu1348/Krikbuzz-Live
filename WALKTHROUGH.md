@@ -29,9 +29,9 @@ numbers as today's live numbers.
 | --- | --- |
 | Live URL | https://krikbuzz-live-30t5.onrender.com |
 | Deployed smoke test | 12/12 checks passed against the deployed site |
-| Deployed 50-client load test (22 Dec 2026, stricter script, commit `ced6a4f`) | 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; baseline seq 8564, expected 8565–8569 (LOAD TEST PASS under max < 1000 ms). Negative latency = laptop clock behind server, approximate — say so |
+| Deployed 50-client load test (22 Dec 2026, stricter script, commit `ced6a4f`) | 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; baseline seq 8564, expected 8565–8569 (LOAD TEST PASS under max < 1000 ms). Negative latency = laptop clock behind server, approximate, exact end-to-end latency not verified — say so |
 | Load-test criterion | Max latency < 1000 ms with at-or-over-1s count reported; the 22 Dec 2026 stricter-script run passed with atOrOver1000 0. Latency values were negative because the laptop clock was behind the server clock — approximate, not real negative latency |
-| Automated tests | 252/252 tests passed on the laptop on 22 Dec 2026 (21 files), clean typecheck, build passed with PWA precache line, `npm audit` 0 vulnerabilities |
+| Automated tests | Latest: 253/253 passed, 21 files, 22 Dec 2026 (laptop and clean clone of `1dd91da`), clean typecheck and build. Earlier dated results: 210/210 (Phase 9), 252/252 (final hardening) |
 | AI commentary coverage | 95% on the Admin page on 2026-12-22. Dated measurement of AI-labelled vs template lines — coverage is NOT factual accuracy. Read today's number from the Admin page live |
 
 ## Before the walkthrough (10 minutes early)
@@ -288,7 +288,7 @@ npm run smoke -- https://krikbuzz-live-30t5.onrender.com
 npm run load:test -- https://krikbuzz-live-30t5.onrender.com --clients 50 --balls 5
 ```
 
-- `npm test` runs the Vitest suite in `tests/` (252/252 passed on the laptop on 22 Dec 2026, 21 files).
+- `npm test` runs the Vitest suite in `tests/` (latest 253/253, 21 files, 22 Dec 2026).
 - `npm run typecheck` type-checks server and client TypeScript.
 - `npm run build` builds the server and the Vite client.
 - `npm run smoke` (`scripts/smoke.mjs`) is read-only: health, matches,
@@ -726,7 +726,7 @@ laptop before pushing, and I can explain the code and the trade-offs
 In order: settle hosting until 31 Jan 2027, then scaling
 work (Redis fan-out) and smaller commentary batches if quota allows.
 
-**Q51. How does the AI innings summary work? (Phase 9 bonus)**
+**Q51. How does the AI innings summary work? (G2, good to have)**
 Demo: Live Match → Scorecard tab → "Innings summary" panel (only
 after an innings has completed; before that it honestly says no
 completed innings yet). Say: "The facts are computed from the
@@ -782,7 +782,7 @@ Tables worth naming (all in `migrations/001_init.sql`, plus
    `tests/chat.test.ts` (moderation), `tests/ask.test.ts` (refusal),
    `tests/ai-commentary.test.ts` (validation),
    `tests/database.test.ts` (real migration SQL).
-2. Say: "252/252 tests passed on my laptop." If asked to run them, run
+2. Say: "253/253 tests passed, 21 files, on 22 December." If asked to run them, run
    `npm test` and let it finish; do not talk over a running suite.
 3. Show `scripts/smoke.mjs` and `scripts/load-test.mjs` briefly:
    read-only, safe against production, no writes, no simulate calls.
@@ -893,7 +893,7 @@ yourself starting one, stop and use the honest version.
 - [ ] Fan login ready; admin tab ready; no secrets on screen
 - [ ] Tabs in order: Home, Live Match, Leaderboard, Admin, repo
 - [ ] One prediction bucket decided; Ask questions decided
-- [ ] Verified facts memorised: 252/252 tests on laptop, smoke
+- [ ] Verified facts memorised: 253/253 tests (21 files), smoke
       12/12, stricter load 250/250 on 22 Dec 2026 (missed/
       duplicates/disordered/unexpected 0, exact replay 8570, 8571,
       atOrOver1000 0, PASS; negative latency = clock skew),

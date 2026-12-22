@@ -1,4 +1,4 @@
-# Bonus features — Phase 9 (9A–9E)
+# Phase 9 features — G2 and bonus (9A–9E)
 
 Status: **live** — laptop-verified (210/210 tests, typecheck,
 build, `npm audit` 0 vulnerabilities), pushed as commit `21da4ab`
@@ -13,13 +13,16 @@ pushed as commit `ced6a4f` and manually deployed on 22 Dec 2026,
 with deployed smoke 12/12 and the stricter 50-client load test
 passing (250/250, missed/duplicates/disordered/unexpected 0,
 exact replay; negative latency values are laptop/server clock
-skew, not real negative latency). Still pending manual checks:
-fresh-browser PWA offline reload and wicket-alert
-enable/reconnect. Redis pub/sub was
+skew, not real negative latency; exact end-to-end latency is not
+verified). Latest confirmed suite: **253/253 tests, 21 files**
+(22 Dec 2026, laptop and clean clone of commit `1dd91da`; 210/210
+and 252/252 above are earlier dated results). Offline reload was
+manually verified in the browser on 22 Dec 2026. Wicket alerts:
+implemented, not yet manually verified. Redis pub/sub was
 deliberately **not** built (single-instance deployment; documented
 as future work, unclaimed).
 
-## 9A — AI innings summary
+## 9A — AI innings summary (G2, good to have)
 - Latest completed innings, exactly 3 highlights, in the Live
   Match → Scorecard tab, labelled **AI** or **Template**.
 - Facts computed deterministically from persisted balls first:
@@ -37,7 +40,7 @@ as future work, unclaimed).
   (public, 30/min/IP; honest `{summary:null}` before any innings
   completes).
 
-## 9B — PWA + offline scorecard
+## 9B — PWA + offline scorecard (bonus)
 - Installable: manifest, 192/512/maskable icons from the existing
   stumps logo, theme colours, standalone display.
 - Hand-written service worker, **static assets only** (allowlist:
@@ -63,7 +66,7 @@ as future work, unclaimed).
   start (rejected auth, rate limits, unauthorized, invalid
   requests, rejected chat, WS rejections). Counts only, no PII.
 
-## 9D — Voice Ask
+## 9D — Voice Ask (bonus)
 - Browser `SpeechRecognition` only; mic requested only on tap;
   transcript lands in the editable question box; the user reviews
   and presses Ask (no auto-submit, no audio stored/uploaded by

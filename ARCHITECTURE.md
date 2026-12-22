@@ -615,13 +615,14 @@ Live at https://krikbuzz-live-30t5.onrender.com (Render service
 Deployed verification on 22 Dec 2026: startup logs showed schema up
 to date, admin ready, `apiKeyConfigured=yes`, simulator live;
 `npm run smoke` passed 12/12 against the live URL. After the
-final hardening commit `ced6a4f` was pushed
+latest deployed commit `1dd91da` (22 Dec 2026, smoke 12/12;
+latest suite 253/253, 21 files); final hardening `ced6a4f` was pushed
 (`21da4ab..ced6a4f`) and manually deployed on 22 Dec 2026, smoke
 passed 12/12 again and the stricter 50-client
 `npm run load:test` (replay completed before measuring, REST
 cross-check of expected sequences, extras fail) passed:
 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0, baseline seq 8564, expected 8565–8569.
-The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
+The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate, so exact end-to-end latency is not verified. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 Admin showed 95% AI commentary coverage at that check — coverage
 counts AI-labelled vs template lines; it is not a factual-accuracy
 measure. Accuracy is guarded separately by field-specific
@@ -687,7 +688,7 @@ queries. The first bottleneck at very large fan counts would be
 WebSocket fan-out bandwidth, not the database.
 
 
-## AI innings summary (Phase 9 bonus — live since 22 Dec 2026)
+## AI innings summary (G2, good to have — live since 22 Dec 2026)
 
 Latest completed innings only, exactly three highlights, grounded
 the same way as commentary:

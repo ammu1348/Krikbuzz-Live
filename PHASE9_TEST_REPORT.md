@@ -103,7 +103,7 @@ flowchart LR
 ```
 
 ## Limitations
-- Phase 9 bonus and the final hardening pass below are live (commit `ced6a4f`, deployed 22 Dec 2026). Still pending manual checks: fresh-browser PWA offline reload, wicket-alert enable/reconnect.
+- Phase 9 and final hardening are live (deployed 22 Dec 2026; latest deployed commit `1dd91da`). Offline reload manually verified 22 Dec 2026. Wicket alerts: implemented, not yet manually verified.
 - Notifications are foreground-only (no push server).
 - Offline mode shows the last public scorecard only; live data,
   chat, predictions, Ask and login need network.
@@ -125,7 +125,7 @@ vulnerabilities. Committed as `ced6a4f`, pushed
 deployed smoke **12/12**, and the stricter deployed load test
 passed: 50 clients × 5 balls, baseline seq 8564, expected
 8565–8569, 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; `LOAD TEST PASS`.
-The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
+The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate, so exact end-to-end latency is not verified. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 
 | Check | Result |
 |-------|--------|
@@ -177,7 +177,7 @@ What changed (42 new tests):
    accuracy; older benchmark runs superseded by the dated
    stricter-script run above.
 
-### Fresh-browser PWA manual verification (still pending — run against the live deploy)
+### Fresh-browser PWA manual verification (offline reload verified 22 Dec 2026)
 1. Fresh Incognito window, DevTools open; clear site data;
    confirm no service worker registered.
 2. Load `/` once, wait a few seconds. Application → Service
@@ -193,3 +193,7 @@ What changed (42 new tests):
 5. Upgrade: after a new deploy, reload online; Cache Storage
    shows only the new cache (old deleted on activate); repeat
    the offline reload.
+
+Result recorded 22 Dec 2026: offline reload in the browser showed
+the app with the Offline-labelled last scorecard. The exact
+fresh-browser first-visit variant above was not separately recorded.

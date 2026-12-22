@@ -32,7 +32,7 @@
 | 14 | Secret checks (repo + history + hosting) | Pending |
 | 15 | Hosting decision through 31 Jan 2027 | Pending — decision not taken |
 | 16 | Final submission before deadline | Pending |
-| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Complete — laptop-verified, pushed `21da4ab`, deployed, smoke 12/12, 22 Dec 2026. Redis/background push not built. Final hardening laptop-verified (252/252), pushed `ced6a4f`, deployed, smoke 12/12 + stricter load PASS, 22 Dec 2026. PWA offline + wicket manual checks pending |
+| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Complete — laptop-verified, pushed `21da4ab`, deployed, smoke 12/12, 22 Dec 2026. Redis/background push not built. Final hardening laptop-verified (252/252), pushed `ced6a4f`, deployed, smoke 12/12 + stricter load PASS, 22 Dec 2026. Offline reload manually verified 22 Dec 2026; wicket alerts implemented, not yet manually verified. Latest suite 253/253, deployed commit `1dd91da` |
 
 ---
 
@@ -96,7 +96,7 @@
 
 ## 5. Full test suite — Complete (laptop evidence)
 
-- Evidence: **252/252 tests passed on Ammu's laptop on 22 Dec 2026, across 21 files** (final hardening suite; earlier Phase 9 suite was 210/210), clean typecheck, production build with PWA precache log line, `npm audit` 0 vulnerabilities
+- Evidence: latest **253/253 tests, 21 files, 22 Dec 2026** (laptop and clean clone of `1dd91da`), clean typecheck and build. Historical: 252/252 final hardening, 210/210 Phase 9, `npm audit` 0 vulnerabilities on laptop
   in `tests/` (simulator, predictions, realtime replay, chat, Ask,
   AI commentary, auth, database, production, client UI, and more).
 - Command: `npm test`
@@ -146,7 +146,7 @@
   REST cross-check, unexpected deliveries fail) and the
   max < 1000 ms criterion: 50 clients × 5 balls, baseline seq
   8564, expected 8565–8569, 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0
-  — `LOAD TEST PASS`. The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
+  — `LOAD TEST PASS`. The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate, so exact end-to-end latency is not verified. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
   Earlier same-day runs with the previous script (max 324 ms;
   p95 860 ms / max 861 ms under the old p95 criterion) are
   superseded.
@@ -325,7 +325,7 @@
 |  | Hosting decision to 31 Jan 2027 | Pending |
 
 
-## 17. Phase 9 bonus: AI innings summary — Complete (live 22 Dec 2026)
+## 17. G2 (good to have): AI innings summary — Complete (live 22 Dec 2026)
 
 - Built: `GET /api/matches/:id/summary` (public, rate limited),
   deterministic facts (total/top scorer/best bowler), LLM rewording
@@ -360,7 +360,7 @@
 
 
 ## Final hardening verification — done 22 Dec 2026, manual checks left
-- [x] `npm test` 252/252 (21 files) on Ammu's laptop,
+- [x] Latest `npm test` 253/253 (21 files), 22 Dec 2026; historical 252/252 hardening,
       `npm run typecheck` clean, `npm run build` passed with the
       `[pwa] dist/sw.js precaches …` log line, `npm audit`
       0 vulnerabilities.
@@ -369,9 +369,11 @@
 - [x] Live smoke 12/12; stricter load test PASS (250/250,
       missed/duplicates/disordered/unexpected 0, exact replay
       8570, 8571; negative latency = clock skew).
-- [ ] Fresh-browser PWA procedure in `PHASE9_TEST_REPORT.md`
-      (first visit → offline reload without an online reload).
-- [ ] Wicket-alert enable + reconnect no-duplicate browser check.
+- [x] Offline reload manually verified in browser, 22 Dec 2026
+      (Offline-labelled last scorecard). Fresh-browser first-visit
+      variant not separately recorded.
+- [ ] Wicket-alert enable + reconnect check: implemented, not yet
+      manually verified.
 - [ ] Rotate weak admin password; remove `ADMIN_*` from Render
       after seeding.
 - [ ] Walkthrough practice; final submission before deadline.
