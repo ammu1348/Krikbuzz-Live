@@ -38,7 +38,7 @@ commentary batching) is set by `render.yaml`. Do **not** set `PORT`
 3. Render prompts for the `sync: false` env vars. Paste
    `DATABASE_URL`, `JWT_SECRET`, `LLM_API_KEY` yourself. Leave the
    `ADMIN_*` ones empty unless you want to reset the admin password.
-4. **Apply / Create.** First build runs `npm ci && npm run build`,
+4. **Apply / Create.** First build runs `npm ci --include=dev && npm run build`,
    then `npm start`. Watch the logs for:
    - `Database schema up to date` (or `Migrations applied: ...`)
    - `AI commentary config: ... apiKeyConfigured=yes ...`
