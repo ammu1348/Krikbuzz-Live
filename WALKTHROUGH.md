@@ -706,6 +706,20 @@ laptop before pushing, and I can explain the code and the trade-offs
 In order: settle hosting until 31 Jan 2027, then scaling
 work (Redis fan-out) and smaller commentary batches if quota allows.
 
+**Q51. How does the AI innings summary work? (Phase 9 bonus)**
+Demo: Live Match → Scorecard tab → "Innings summary" panel (only
+after an innings has completed; before that it honestly says no
+completed innings yet). Say: "The facts are computed from the
+database balls first — total, top scorer, best bowler. The AI may
+only reword those three highlights. We validate every number and
+player name against the facts; if the AI invents anything, or the
+quota is over, you see the Template label instead of AI. It is
+saved once per innings, so opening it again never calls the AI
+again." Only claim the AI label if the panel actually shows it;
+if it shows Template, say so proudly — that is the fallback
+working. Do not claim it is deployed until the laptop check +
+push + Render deploy are done.
+
 **Q50. What is the weakest part of the project?**
 Single-instance hosting on a free tier that can sleep, plus batched
 AI commentary delay. Both are documented with the fix path; neither
@@ -835,7 +849,10 @@ yourself starting one, stop and use the honest version.
   from 22 Dec 2026; scores move as the simulator runs.
 - ❌ "Real teams / real match data / external API." → ✅ Fictional
   teams, own simulator, labelled simulated.
-- ❌ "PWA / push notifications / offline mode." → ✅ Not built.
+- ❌ "Background push / Redis." → ✅ Not built. Phase 9 bonus (summary, PWA/offline, security events, Voice Ask, foreground wicket alerts) is built in the working copy; claim it live only after laptop verification + push + deploy. Wicket alerts are foreground-only — a closed app gets nothing.
+- ❌ "The AI summary is live / always AI-written." → ✅ Bonus built;
+  claim live only after laptop verification + deploy, and the
+  panel label (AI or Template) is the truth on screen.
 - ❌ "I built everything alone without AI." → ✅ AI assistance was
   allowed and is logged in the README; phases were tested on the
   laptop before pushing, and the code can be explained.
@@ -853,3 +870,21 @@ yourself starting one, stop and use the honest version.
       load 250/250 (p95 322, max 324, atOrOver1000 0, PASS),
       AI coverage 95% on 2026-12-22
 - [ ] Limitations ready to say yourself, without being asked
+
+
+## Phase 9 bonus demo + Q&A (only after laptop verification + deploy)
+
+Demo order and script: `BONUS_FEATURES.md` (2-minute plan).
+Likely questions:
+- "Can the summary invent a score?" No — facts first, structured
+  reword, per-highlight number/name validation, template fallback.
+- "What does the service worker cache?" Static shell/assets only,
+  allowlist; never `/api/` or authenticated responses.
+- "Is that push notification?" No — foreground Notification API +
+  in-app toast, deduped by seq; no push server, closed app gets
+  nothing. Say this before they ask.
+- "What do security events store?" Aggregated counts since process
+  start; no IPs/emails/tokens/payloads. Validation failures are
+  not labelled attacks.
+- "Voice privacy?" Browser recognition only, mic on tap, editable
+  transcript, no audio stored by this app.

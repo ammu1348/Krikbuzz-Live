@@ -9,7 +9,7 @@ manual database step on deploy.
 **Status (22 Dec 2026): deployed and live** at
 https://krikbuzz-live-30t5.onrender.com on the Free plan
 (source: https://github.com/ammu1348/Krikbuzz-Live; Phases 0–8
-complete/pushed, Phase 9 bonus not done, Phase 10 docs/submission
+complete/pushed, Phase 9 bonus built pending laptop verification/deploy, Phase 10 docs/submission
 in progress), verified with the smoke (12/12) and 50-client load
 (250/250, missed/duplicates/disordered 0, p50 -186 ms / p95 322 ms
 / max 324 ms including clock skew, exact replay) scripts below.
@@ -295,3 +295,16 @@ keys without updating Render env vars first.
   the next billing period or upgrading — with approval.
 - **Site slow first load:** free-plan wake-up (~1 minute, see
   above), not a bug. Wait for wake-up before judging it down.
+
+
+## Phase 9 deploy notes (free tier only)
+- No new service, dependency, env var, or paid plan is required:
+  migration `003_innings_summaries.sql` runs on boot (still run
+  `npm run migrate` explicitly for evidence), the PWA/service
+  worker is served by the same Render service, Voice Ask and
+  wicket notifications are browser features.
+- Hosting stays **free only** (Render Free + Neon Free); the
+  sleep/compute-quota risks above are unchanged by Phase 9.
+- After deploy, verify `/manifest.webmanifest` and `/sw.js`
+  return 200 with `Cache-Control: no-cache`, install prompt
+  appears, and the summary endpoint answers.

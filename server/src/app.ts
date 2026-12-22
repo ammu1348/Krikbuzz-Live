@@ -9,6 +9,7 @@ import type { MatchRepository } from "./db/repositories/matches.js";
 import type { PredictionRepository } from "./predictions/predictions.js";
 import type { ChatService } from "./chat/chat.js";
 import type { AskService } from "./ai/ask.js";
+import type { SummaryService } from "./ai/summary.js";
 import type { ChatMessage } from "../../shared/types.js";
 import type { PublishBall, SimulatorService } from "./simulator/tick.js";
 import type { DbPool } from "./db/pool.js";
@@ -41,6 +42,7 @@ export function createApp(deps: {
   predictions?: PredictionRepository;
   chat?: ChatService;
   ask?: AskService;
+  summary?: SummaryService;
   /** Ask rate limit override (tests); default 20/min per IP. */
   askRateLimit?: { windowMs: number; max: number };
   /** Broadcast an approved, persisted chat message (Phase 5). */
@@ -63,6 +65,15 @@ export function createApp(deps: {
   }
   app.use(
     helmet({
+      // Clickjacking: never framed (frame-ancestors 'none' + DENY).
+      frameguard: { action: "deny" },
+      referrerPolicy: { policy: "same-origin" },
+      // HSTS only in production (HTTPS on Render); sending it over
+      // local http dev would pin localhost to https in browsers.
+      hsts:
+        deps.env.NODE_ENV === "production"
+          ? { maxAge: 15552000, includeSubDomains: true }
+          : false,
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -70,11 +81,28 @@ export function createApp(deps: {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", "data:"],
           connectSrc: ["'self'", "ws:", "wss:"],
-          fontSrc: ["'self'", "data:"]
+          fontSrc: ["'self'", "data:"],
+          // Phase 9B PWA: same-origin service worker + manifest only.
+          workerSrc: ["'self'"],
+          manifestSrc: ["'self'"],
+          frameAncestors: ["'none'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"]
         }
       }
     })
   );
+  // Permissions-Policy: deny powerful features by default.
+  // microphone=(self) is required for Phase 9D Voice Ask (browser
+  // speech recognition, only after the user taps the mic button).
+  app.use((_req, res, next) => {
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"
+    );
+    next();
+  });
   // Production serves the frontend same-origin: no CORS allowance
   // unless CLIENT_ORIGIN is explicitly set. Dev defaults to Vite.
   const corsOrigin =
@@ -113,6 +141,7 @@ export function createApp(deps: {
         predictions: deps.predictions,
         chat: deps.chat,
         ask: deps.ask,
+        summary: deps.summary,
         askRateLimit: deps.askRateLimit,
         onChat: deps.onChat,
         onBall: deps.onBall
@@ -134,7 +163,13 @@ export function createApp(deps: {
           if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             // Vite content-hashed bundles: safe to cache forever.
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-          } else if (filePath.endsWith(".html")) {
+          } else if (
+            filePath.endsWith("sw.js") ||
+            filePath.endsWith("manifest.webmanifest") ||
+            filePath.endsWith(".html")
+          ) {
+            // Service worker + manifest must revalidate every load,
+            // or a stale worker could pin an old shell after deploy.
             res.setHeader("Cache-Control", "no-cache");
           } else {
             // Stadium images etc.: stable names, cache a day.

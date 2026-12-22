@@ -667,3 +667,66 @@ Redis pub/sub for cross-instance WebSocket fan-out, a single leased
 simulator writer, shared rate limiting, and read replicas for replay
 queries. The first bottleneck at very large fan counts would be
 WebSocket fan-out bandwidth, not the database.
+
+
+## AI innings summary (Phase 9 bonus — laptop verification pending)
+
+Latest completed innings only, exactly three highlights, grounded
+the same way as commentary:
+
+```mermaid
+flowchart TD
+  A[GET /api/matches/:id/summary<br/>public, 30/min/IP] --> B{Latest completed<br/>innings?}
+  B -- none --> C[{summary: null}<br/>honest empty state]
+  B -- yes --> D{Persisted in<br/>innings_summaries?}
+  D -- yes --> E[Return stored highlights<br/>+ ai/template label]
+  D -- no --> F[Deterministic facts from balls<br/>total, top scorer, best bowler]
+  F --> G[Template highlights<br/>built from facts]
+  G --> H{LLM configured?}
+  H -- no --> K[Persist template<br/>source=template]
+  H -- yes --> I[LLM rewords only<br/>same numbers/names]
+  I --> J{Validation: numbers +<br/>players match facts?}
+  J -- pass --> L[Persist AI highlights<br/>source=ai]
+  J -- fail / quota / timeout --> K
+  K --> E
+  L --> E
+```
+
+- Facts come from `buildInningsScorecard` over the persisted balls
+  of that innings (`computeSummaryFacts` in `server/src/ai/summary.ts`);
+  the LLM never calculates a score or statistic.
+- Validation is per highlight: every number token must already
+  appear in that highlight's template, no known player other than
+  that highlight's player (full or first name), required name/team
+  present, length bounds, no URLs. One bad highlight rejects all
+  three to template.
+- Persistence: migration `003_innings_summaries.sql`, primary key
+  `(match_id, game_no, innings_no)`; insert uses
+  `ON CONFLICT DO NOTHING` and reads back the winner's row, plus an
+  in-process single-flight map, so concurrent first views share one
+  generation and repeat views never re-call the LLM. A template row
+  is not upgraded later — at most one LLM attempt per innings.
+- Generation is on-demand from the endpoint and never runs inside
+  the simulator tick, so bonus work cannot block or break the live
+  feed, predictions, chat, Ask, or commentary. All mandatory API
+  contracts are unchanged; this is one additional public endpoint.
+- Status: built + mock-LLM unit tests in the development
+  environment; laptop verification, push and deployment pending.
+  Not claimed live. Redis/PWA/push bonus items are not built.
+
+
+## Phase 9 bonus architecture (pending laptop verification/deploy)
+- 9A summary: facts from persisted balls → structured LLM reword
+  → per-highlight validation → persisted per game+innings →
+  async on innings end + WebSocket `{type:"summary"}` broadcast;
+  template fallback labelled.
+- 9B PWA: static-only allowlist service worker (never `/api/` or
+  authenticated responses), versioned caches, last public
+  scorecard in localStorage with Offline label + timestamp.
+- 9C security: see `SECURITY.md` (login lockout, WS origin/
+  payload/per-IP caps, header policy, counts-only security
+  counters in Admin).
+- 9D Voice Ask: browser SpeechRecognition → editable transcript
+  → existing grounded Ask API. 9E wicket alerts: foreground
+  Notification API + toast, deduped by seq across replay; no
+  push server.

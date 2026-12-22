@@ -28,11 +28,14 @@ export type TickResult =
       committedAtMs: number;
       /** Predictions settled by this ball (over/innings end), if any. */
       settledCount: number;
+      /** Set when this ball completed an innings (Phase 9 async summary trigger). */
+      endedInnings: { gameNo: number; innings: number } | null;
     }
   | { status: "skipped"; reason: "lease_held_by_other" | "version_conflict" };
 
 export interface PublishMeta {
   settledCount: number;
+  endedInnings?: { gameNo: number; innings: number } | null;
 }
 
 export type PublishBall = (
@@ -340,6 +343,9 @@ export function createSimulatorService(deps: {
           status: "ball",
           committedAtMs,
           settledCount,
+          endedInnings: transition.endedInnings
+            ? { gameNo: ball.gameNo, innings: ball.inningsNo }
+            : null,
           ball: rowToBallEvent({
             seq,
             match_id: ball.matchId,
@@ -392,7 +398,8 @@ export function createSimulatorService(deps: {
         const result = await tick(matchId);
         if (result.status === "ball") {
           await publish(result.ball, result.committedAtMs, {
-            settledCount: result.settledCount
+            settledCount: result.settledCount,
+          endedInnings: result.endedInnings
           });
         }
         return result;

@@ -13,6 +13,10 @@ import {
 } from "./ai/commentary.js";
 import { createAskClassifier, createAskService } from "./ai/ask.js";
 import {
+  createGeminiSummaryGenerator,
+  createSummaryService
+} from "./ai/summary.js";
+import {
   createSimulatorService,
   releaseLeaseWithTimeout
 } from "./simulator/tick.js";
@@ -45,6 +49,14 @@ console.log(
 // admin password to the env value — rotate by changing the env var.
 const users = createUserRepository(poolQuery(pool));
 if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+  if (process.env.ADMIN_PASSWORD.length < 16) {
+    // Name only, never the value. Seeding still proceeds so a
+    // deploy is not bricked; rotate to a 16+ char password and
+    // remove ADMIN_* from Render after seeding (SECURITY.md).
+    console.warn(
+      "ADMIN_PASSWORD is shorter than 16 characters — rotate it and remove ADMIN_* env vars after seeding."
+    );
+  }
   const admin = await users.upsertAdmin({
     name: process.env.ADMIN_NAME || "Admin",
     email: process.env.ADMIN_EMAIL.trim().toLowerCase(),
@@ -83,6 +95,18 @@ const ask = createAskService({
     apiKey: env.LLM_API_KEY
   })
 });
+// Phase 9 bonus: AI innings summary. On-demand + persisted once
+// per completed innings; without a key the labelled template
+// highlights from the same deterministic facts are served. It
+// never runs inside the simulator tick.
+const summary = createSummaryService({
+  pool,
+  generator: createGeminiSummaryGenerator({
+    provider: env.LLM_PROVIDER,
+    model: env.LLM_MODEL,
+    apiKey: env.LLM_API_KEY
+  })
+});
 const simulator = createSimulatorService({ pool });
 
 // Phase 3 realtime hub: rooms + replay on /ws?matchId=demo&since=seq.
@@ -96,12 +120,26 @@ const hub = createRealtimeHub({ matches });
 async function publishBall(
   ball: Parameters<typeof hub.broadcastBall>[0],
   _committedAtMs: number,
-  meta?: { settledCount: number }
+  meta?: { settledCount: number; endedInnings?: { gameNo: number; innings: number } | null }
 ) {
   hub.broadcastBall(ball);
   if (meta && meta.settledCount > 0) {
     const leaderboard = await predictions.leaderboard(ball.matchId);
     hub.broadcastLeaderboard(ball.matchId, leaderboard);
+  }
+  if (meta?.endedInnings) {
+    // Phase 9: generate the innings summary asynchronously AFTER the
+    // ball broadcast. Fire-and-forget with dedupe inside the summary
+    // service; it must never delay the simulator tick or the feed.
+    const { gameNo, innings } = meta.endedInnings;
+    void summary
+      .generateFor(ball.matchId, gameNo, innings)
+      .then((generated) => {
+        if (generated) hub.broadcastSummary(generated);
+      })
+      .catch(() => {
+        console.log("Innings summary generation failed; panel will retry on view");
+      });
   }
 }
 
@@ -146,6 +184,7 @@ const app = createApp({
   predictions,
   chat,
   ask,
+  summary,
   onChat: (message) => hub.broadcastChat(message),
   onBall: publishBall,
   pool,

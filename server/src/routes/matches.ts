@@ -16,7 +16,9 @@ import {
 } from "../chat/chat.js";
 import { ModerationUnavailableError } from "../chat/moderation.js";
 import type { AskService } from "../ai/ask.js";
+import type { SummaryService } from "../ai/summary.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import { recordSecurityEvent } from "../security/events.js";
 import type { ChatMessage } from "../../../shared/types.js";
 import type { PublishBall, SimulatorService } from "../simulator/tick.js";
 
@@ -50,6 +52,7 @@ export function createMatchesRouter(deps: {
   predictions?: PredictionRepository;
   chat?: ChatService;
   ask?: AskService;
+  summary?: SummaryService;
   askRateLimit?: { windowMs: number; max: number };
   /** Broadcast an approved, persisted chat message (Phase 5). */
   onChat?: (message: ChatMessage) => void;
@@ -72,7 +75,12 @@ export function createMatchesRouter(deps: {
   // With no explicit limit the full missed history is returned (the
   // repository pages internally; the response is never truncated).
   // An explicit limit is honoured exactly.
-  router.get("/:id/balls", async (req, res, next) => {
+  // Generous per-IP cap (Phase 9C audit): contract response shape
+  // unchanged, request frequency bounded.
+  router.get(
+    "/:id/balls",
+    rateLimit({ windowMs: 60_000, max: 120 }),
+    async (req, res, next) => {
     try {
       const since = parseNonNegativeInt(req.query.since);
       if (since === null) {
@@ -149,6 +157,9 @@ export function createMatchesRouter(deps: {
     router.post(
       "/:id/predictions",
       requireAuth(deps.jwtSecret),
+      // Phase 9C audit: bound authenticated prediction spam hitting
+      // the tick lock (unique constraint already prevents dupes).
+      rateLimit({ windowMs: 60_000, max: 30 }),
       async (req, res, next) => {
         try {
           const input = predictionSchema.parse(req.body);
@@ -274,6 +285,7 @@ export function createMatchesRouter(deps: {
             return res.status(429).json({ error: error.message });
           }
           if (error instanceof ChatBlockedError) {
+            recordSecurityEvent("rejectedChat");
             return res.status(422).json({ error: error.message });
           }
           if (error instanceof ModerationUnavailableError) {
@@ -307,6 +319,32 @@ export function createMatchesRouter(deps: {
             return res.status(404).json({ error: "Match not found" });
           }
           return res.json({ answer });
+        } catch (error) {
+          return next(error);
+        }
+      }
+    );
+  }
+
+  // --- Phase 9 bonus: AI innings summary ---
+  if (deps.summary) {
+    const summary = deps.summary;
+    // GET /api/matches/:id/summary — public read like the
+    // leaderboard. Returns the latest COMPLETED innings summary
+    // ({summary: {...}}), or {summary: null} when no innings has
+    // completed yet. First view of an innings may trigger one LLM
+    // rewording attempt; the result is persisted, so repeat views
+    // are plain reads. Rate limited because of that first call.
+    router.get(
+      "/:id/summary",
+      rateLimit({ windowMs: 60_000, max: 30 }),
+      async (req, res, next) => {
+        try {
+          const result = await summary.getLatest(req.params.id);
+          if (result === undefined) {
+            return res.status(404).json({ error: "Match not found" });
+          }
+          return res.json({ summary: result });
         } catch (error) {
           return next(error);
         }

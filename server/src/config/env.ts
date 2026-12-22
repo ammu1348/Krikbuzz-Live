@@ -6,11 +6,21 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.string().min(1).optional(),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
-  JWT_EXPIRES_IN: z.string().default("7d"),
+  // Bounded format only (e.g. 12h, 7d): a typo must fail fast at
+  // boot, never mint near-immortal tokens (Phase 9C audit).
+  JWT_EXPIRES_IN: z
+    .string()
+    .regex(/^\d+[smhd]$/, "must look like 30m, 12h or 7d")
+    .default("7d"),
   // Optional. In production the frontend is served same-origin by this
   // service, so no CORS origin is needed; leave unset on Render. Locally
   // the Vite dev server origin is used when unset (see app.ts).
-  CLIENT_ORIGIN: z.string().min(1).optional(),
+  // Single explicit origin URL; "*" would open CORS fully.
+  CLIENT_ORIGIN: z
+    .string()
+    .url()
+    .refine((value) => value !== "*", "must not be *")
+    .optional(),
   ALLOW_SIMULATOR_PAUSE: z
     .enum(["true", "false"])
     .default("false")

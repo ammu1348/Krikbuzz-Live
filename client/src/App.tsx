@@ -4,6 +4,7 @@ import { useLiveMatch } from "./hooks/useLiveMatch";
 import { navigate, useRoute } from "./lib/router";
 import { useTheme } from "./lib/theme";
 import { clearSession, getStoredUser } from "./lib/api";
+import { useOnlineStatus } from "./lib/offline";
 import { Header } from "./components/Header";
 import { HomePage } from "./pages/HomePage";
 import { MatchPage } from "./pages/MatchPage";
@@ -20,6 +21,7 @@ export default function App() {
   const route = useRoute();
   const { theme, toggleTheme } = useTheme();
   const live = useLiveMatch();
+  const online = useOnlineStatus();
   const [user, setUser] = useState<PublicUser | null>(() => getStoredUser());
 
   function handleSignedIn(signedInUser: PublicUser) {
@@ -49,6 +51,19 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onLogout={handleLogout}
       />
+      {(!online || live.offlineSavedAt) && (
+        <p
+          role="status"
+          className="border-b border-line bg-surface px-4 py-2 text-center text-sm font-semibold text-muted"
+        >
+          Offline
+          {live.offlineSavedAt
+            ? ` — showing the last saved scorecard, last updated ${new Date(
+                live.offlineSavedAt
+              ).toLocaleString()}. It will refresh automatically when you reconnect.`
+            : " — live updates will resume automatically when you reconnect."}
+        </p>
+      )}
       <main
         id="main-content"
         className={
@@ -91,6 +106,14 @@ export default function App() {
           </div>
         )}
       </main>
+      {live.wicketToast && (
+        <p
+          role="status"
+          className="fixed bottom-20 left-1/2 z-30 w-[min(92vw,28rem)] -translate-x-1/2 rounded-2xl border border-emerald2 bg-surface px-4 py-3 text-center font-semibold shadow-lg sm:bottom-6"
+        >
+          {live.wicketToast}
+        </p>
+      )}
       <footer className="border-t border-line pb-20 sm:pb-0">
         <div className="mx-auto flex max-w-7xl flex-wrap gap-x-6 gap-y-2 px-4 py-6 text-sm text-muted sm:px-6">
           <span>

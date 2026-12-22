@@ -16,8 +16,14 @@ real fixture and uses no external cricket API.
 > WebSocket broadcast with reconnect replay, predictions with a
 > live leaderboard, fan chat with AI moderation, grounded AI
 > commentary and Ask the Match, premium five-page UI with admin
-> metrics, production deployment on Render). **Phase 9 (bonus) is
-> not done** and is not claimed. **Phase 10 (documentation,
+> metrics, production deployment on Render). **Phase 9 bonus
+> (9A AI innings summary, 9B PWA/offline scorecard, 9C security
+> hardening + Admin security events, 9D Voice Ask, 9E foreground
+> wicket notifications) is built in this working copy but laptop
+> verification and deployment are pending** — it is not live yet
+> and not claimed as deployed. Redis pub/sub and background push
+> are deliberately not built. See `BONUS_FEATURES.md`,
+> `SECURITY.md` and `PHASE9_TEST_REPORT.md`. **Phase 10 (documentation,
 > walkthrough preparation and submission) is in progress** — this
 > README is part of it, so do not read it as a finished-submission
 > claim.
@@ -171,6 +177,7 @@ Authoritative list: `.env.example` (local) and `render.yaml`
 | `GET /api/matches/:id/leaderboard` | public | top 100, points desc, correct count desc, user id asc |
 | `POST /api/matches/:id/chat` | any logged-in user | `{text}` 1-500 chars; 201 with the approved message; 422 if blocked by moderation, 429 over 5 messages/10s per user, 503 if moderation is unavailable (fail closed, message not sent) |
 | `GET /api/matches/:id/chat` | public | last 100 approved messages, oldest first (`?limit=1..100`) |
+| `GET /api/matches/:id/summary` | public | Phase 9 bonus: latest completed innings summary, exactly 3 grounded highlights + `source` (`ai`/`template`); `{summary: null}` until an innings completes; persisted once per innings, 30/min per IP |
 | `POST /api/matches/:id/ask` | public | `{question}` 1-300 chars -> `{answer}`; guest allowed, 20/min per IP (429); LLM classifies intent only, numbers come from the database; unsupported questions get an honest refusal |
 | `WS /ws?matchId=demo&since=seq` | public | `connected`, replayed balls `{"type":"ball","seq":...}` ascending, `replay_complete`, then live balls |
 
@@ -403,12 +410,51 @@ Honest limits: the router knows exactly the five pages above (any
 other path shows a not-found page); theme choice is per-browser;
 admin metrics are counts at request time, not a live stream.
 
+## Bonus: Phase 9 (9A–9E — laptop verification pending)
+
+For the latest **completed** innings, the Scorecard tab shows an
+"Innings summary" panel with exactly three highlights. Facts are
+computed deterministically from the persisted balls first (innings
+total/overs, top scorer, best bowling figures — same scorecard
+builder as the UI). The LLM (Gemini, existing client) may only
+reword those three template highlights; every number and player
+name in its output is validated against that highlight's fact set,
+and any invented number/player rejects the whole rewording. On any
+failure — no key, quota, timeout, malformed or rejected output —
+the labelled **Template** highlights from the same facts are served
+instead; the API and UI always label the source `ai` or `template`.
+
+The result is persisted once per innings (`innings_summaries`,
+migration `003_innings_summaries.sql`, primary key as the
+idempotency guard), so repeat views never re-call the LLM and at
+most one LLM attempt happens per innings. Generation is on-demand
+from `GET /api/matches/:id/summary` (public, rate limited,
+single-flight) and never runs inside the simulator tick, so it
+cannot block the live feed. Until an innings completes the endpoint
+returns `{summary: null}` and the panel shows an honest empty state.
+
+Honest status: built and unit-tested with a mock LLM in the
+development environment; **laptop verification, push and deployment
+are still pending**, so this is not claimed live. The full Phase 9
+set (PWA/offline, security hardening, Voice Ask, foreground wicket
+notifications) is described in `BONUS_FEATURES.md`; Redis pub/sub
+and background push remain not done and unclaimed.
+
+Also in Phase 9: **9B** installable PWA with static-only service
+worker and an Offline-labelled last scorecard; **9C** security
+audit/hardening with Admin security-event counters
+(`SECURITY.md`); **9D** Voice Ask (browser speech recognition,
+editable transcript, review before submit); **9E** foreground
+wicket notifications deduped by ball seq (not background push).
+Full detail and demo plan: `BONUS_FEATURES.md`; test evidence:
+`PHASE9_TEST_REPORT.md`.
+
 ## Tests
 
 Local commands (from `package.json`):
 
 ```bash
-npm test            # Vitest suite — 170/170 passed on the participant's laptop
+npm test            # Vitest suite — 170/170 passed on the participant's laptop (pre-Phase-9); Phase 9 suite is 210 tests, laptop run pending
 npm run typecheck   # server + client TypeScript, no emit
 npm run build       # server tsc + Vite production build
 ```
@@ -527,8 +573,10 @@ local vs deployed evidence kept separate). Automated AI tests use
 a mock LLM; live Gemini behaviour was verified separately in the
 browser/Admin (AI-labelled commentary, moderation block/approve,
 Ask answers and refusals; Admin AI coverage 95% on 22 Dec 2026).
-Phase 9 (bonus) is not done and Phase 10 (docs/walkthrough/
-submission) is in progress, so nothing in this log claims them.
+Phase 9 bonus (AI innings summary) was built after Phases 0-8;
+its laptop verification/deployment are pending and nothing here
+claims it live. Phase 10 (docs/walkthrough/submission) is in
+progress.
 The participant can explain the submitted code in the technical
 walkthrough.
 
@@ -551,7 +599,11 @@ walkthrough.
 
 ## Limitations
 
-- Phase 9 (bonus) is not done; Phase 10 (documentation,
+- Phase 9 bonus (9A–9E): laptop verification and deployment
+  pending (not live yet); Redis pub/sub and background push not
+  done. Wicket notifications are foreground-only; offline mode
+  shows the last public scorecard, labelled with its save time.
+  Phase 10 (documentation,
   walkthrough preparation, submission) is in progress. Genuine
   live-site screenshots (dark theme, 22 Dec 2026) are in the
   Screenshots section above. The load benchmark passed under the new
@@ -573,8 +625,9 @@ walkthrough.
   tick mutex live in one process. The simulator DB lease and
   `SKIP LOCKED` job claiming prevent double-generation if a second
   instance appears, but cross-instance fan-out (Redis pub/sub),
-  shared rate limiting, PWA/push/offline and voice Ask are documented
-  scaling/bonus paths, not implemented or claimed.
+  shared rate limiting are documented scaling paths, not
+  implemented or claimed. (PWA/offline and Voice Ask are Phase 9
+  bonus, pending laptop verification/deployment.)
 - AI commentary delay is the batching trade-off above (~3 minutes at
   defaults); on free quota, moderation/Ask/commentary compete for the
   same daily calls, and exhausted quota leaves labelled template

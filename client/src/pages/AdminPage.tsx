@@ -422,6 +422,35 @@ export function AdminPage({
                 retry)
               </p>
             )}
+            {/* Phase 9C: aggregated security-event counters since
+                process start. Counts only — no IPs, emails, tokens
+                or payloads are stored or shown. */}
+            <div className="mt-6 rounded-xl border border-line p-4">
+              <h3 className="font-bold">Security events</h3>
+              <p className="mt-1 text-sm text-muted">
+                Aggregated counters since{" "}
+                {new Date(metrics.securityEvents.since).toLocaleString()}{" "}
+                (process start; reset on restart). Counts only — no
+                personal data is recorded.
+              </p>
+              <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {[
+                  ["Rejected auth", metrics.securityEvents.rejectedAuth],
+                  ["Rate-limit events", metrics.securityEvents.rateLimit],
+                  ["Unauthorized attempts", metrics.securityEvents.unauthorized],
+                  ["Invalid requests", metrics.securityEvents.invalidRequests],
+                  ["Rejected chat", metrics.securityEvents.rejectedChat],
+                  ["WebSocket rejections", metrics.securityEvents.wsRejections]
+                ].map(([label, value]) => (
+                  <div key={label as string}>
+                    <dt className="text-sm text-muted">{label}</dt>
+                    <dd className="text-lg font-extrabold tabular-nums">
+                      {(value as number).toLocaleString("en-IN")}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
             <p className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted">
               <span>
                 Registered users {metrics.users.toLocaleString("en-IN")} ·

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import type { DbPool } from "../db/pool.js";
 import type { AdminMetrics } from "../../../shared/types.js";
+import { securityEventSnapshot } from "../security/events.js";
 
 /**
  * Admin routes. /status is the original Phase 1 note; /metrics
@@ -116,7 +117,8 @@ export function createAdminRouter(deps: {
           aiCommentary: num(row.ai_commentary),
           templateCommentary: num(row.template_commentary),
           connectedFans: deps.connectedFans ? deps.connectedFans() : 0,
-          simulatorLive: deps.simulatorLive ?? false
+          simulatorLive: deps.simulatorLive ?? false,
+          securityEvents: securityEventSnapshot()
         };
         res.json({ metrics });
       } catch (error) {

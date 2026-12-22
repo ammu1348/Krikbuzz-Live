@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   BallEvent,
   ChatMessage,
+  InningsSummary,
   LeaderboardEntry,
   Prediction,
   PredictionWindow,
@@ -14,6 +15,13 @@ import {
   mergeCommentaryHistory
 } from "../lib/liveFeed";
 import { getToken } from "../lib/api";
+import { loadOfflineScorecard, saveOfflineScorecard } from "../lib/offline";
+import {
+  WicketNotifier,
+  loadWicketNotifySetting,
+  saveWicketNotifySetting,
+  wicketNotificationText
+} from "../lib/notify";
 
 /**
  * Commentary history kept on screen (Step 7B math). AI lines arrive
@@ -59,6 +67,19 @@ export function useLiveMatch() {
   const [predictionWindow, setPredictionWindow] =
     useState<PredictionWindow | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [inningsSummary, setInningsSummary] = useState<InningsSummary | null>(null);
+  // Phase 9B: when showing the saved public scorecard offline,
+  // this holds its save time for the explicit Offline label.
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
+  // Phase 9E wicket notifications (foreground only, no push server).
+  const [wicketNotifyEnabled, setWicketNotifyEnabled] = useState<boolean>(
+    () => loadWicketNotifySetting()
+  );
+  const [wicketToast, setWicketToast] = useState<string | null>(null);
+  const wicketNotifyRef = useRef(wicketNotifyEnabled);
+  wicketNotifyRef.current = wicketNotifyEnabled;
+  const notifierRef = useRef(new WicketNotifier());
+  const scorecardRef = useRef<Scorecard | null>(null);
   const retryRef = useRef<(() => void) | null>(null);
 
   const mergeChatMessages = useCallback((incoming: ChatMessage[]) => {
@@ -118,6 +139,9 @@ export function useLiveMatch() {
         const card = (await res.json()) as Scorecard;
         if (cancelled) return;
         setScorecard(card);
+        scorecardRef.current = card;
+        saveOfflineScorecard(card);
+        setOfflineSavedAt(null);
         setError(null);
         // Every ball can move/lock the window (first delivery of an
         // over locks it, extras included), so refresh it with the
@@ -193,6 +217,33 @@ export function useLiveMatch() {
           };
         });
         scheduleScorecardRefresh();
+        // Phase 9E: notify once per genuinely new live wicket.
+        // Replay/gap-old balls are filtered by the notifier's
+        // watermark; disabled setting means no toast either.
+        if (
+          wicketNotifyRef.current &&
+          notifierRef.current.shouldNotify(ball)
+        ) {
+          const battingName =
+            scorecardRef.current?.currentInnings.battingTeam ?? null;
+          const { title, body } = wicketNotificationText(ball, battingName);
+          setWicketToast(`${title} — ${body}`);
+          window.setTimeout(() => setWicketToast(null), 8000);
+          if (
+            "Notification" in window &&
+            Notification.permission === "granted"
+          ) {
+            try {
+              new Notification(title, { body, tag: `wicket-${ball.seq}` });
+            } catch {
+              // In-app toast above is the fallback.
+            }
+          }
+        } else {
+          // Keep watermark moving even while disabled, so enabling
+          // later never notifies for wickets already seen.
+          notifierRef.current.shouldNotify(ball);
+        }
       },
       onRecoveryFailed: () => {
         // lastSeq did not move; closing triggers reconnect replay
@@ -206,6 +257,7 @@ export function useLiveMatch() {
       if (cancelled) return;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       tracker.resume();
+      notifierRef.current.beginReplay();
       ws = new WebSocket(
         `${protocol}//${window.location.host}/ws?matchId=demo&since=${tracker.lastSeq}`
       );
@@ -232,6 +284,17 @@ export function useLiveMatch() {
               applyCommentaryUpdate(previous, message)
             );
           }
+        } else if (message.type === "summary") {
+          // Phase 9: async innings summary landed; dedupe by innings.
+          if (!cancelled) {
+            setInningsSummary((previous) =>
+              previous &&
+              previous.gameNo === message.summary.gameNo &&
+              previous.innings === message.summary.innings
+                ? previous
+                : message.summary
+            );
+          }
         } else if (message.type === "chat") {
           if (!cancelled) mergeChatMessages([message.message]);
         } else if (message.type === "leaderboard") {
@@ -240,6 +303,11 @@ export function useLiveMatch() {
             void refreshMine();
           }
         } else if (message.type === "replay_complete") {
+          // After queued replay balls are applied, mark replay done
+          // so only genuinely new wickets can notify (Phase 9E).
+          chain = chain.then(() => {
+            notifierRef.current.completeReplay(tracker.lastSeq);
+          });
           if (!cancelled) {
             setStatus("live");
             setError(null);
@@ -319,6 +387,9 @@ export function useLiveMatch() {
         const card = (await res.json()) as Scorecard;
         if (cancelled) return;
         setScorecard(card);
+        scorecardRef.current = card;
+        saveOfflineScorecard(card);
+        setOfflineSavedAt(null);
         setRecentBalls(card.lastBalls.slice(-COMMENTARY_HISTORY));
         // Backfill commentary history (see COMMENTARY_HISTORY):
         // fetch a window before the newest ball so older deliveries
@@ -349,7 +420,19 @@ export function useLiveMatch() {
       } catch {
         if (cancelled) return;
         setStatus("disconnected");
-        setError("API not reachable — is the server running?");
+        // Phase 9B: fall back to the last public scorecard, clearly
+        // labelled Offline with its save time — never shown as live.
+        const offline = loadOfflineScorecard();
+        if (offline) {
+          setScorecard(offline.scorecard);
+          setRecentBalls(
+            offline.scorecard.lastBalls.slice(-COMMENTARY_HISTORY)
+          );
+          setOfflineSavedAt(offline.savedAt);
+          setError(null);
+        } else {
+          setError("API not reachable — is the server running?");
+        }
         reconnectTimer = window.setTimeout(() => void start(), 2500);
       }
     }
@@ -373,8 +456,26 @@ export function useLiveMatch() {
 
   const retry = useCallback(() => retryRef.current?.(), []);
 
+  // Phase 9E: permission requested only on explicit enable.
+  const toggleWicketNotifications = useCallback(async () => {
+    if (wicketNotifyRef.current) {
+      setWicketNotifyEnabled(false);
+      saveWicketNotifySetting(false);
+      return "off" as const;
+    }
+    if ("Notification" in window && Notification.permission === "default") {
+      await Notification.requestPermission().catch(() => "denied");
+    }
+    setWicketNotifyEnabled(true);
+    saveWicketNotifySetting(true);
+    return "on" as const;
+  }, []);
+
   return {
     scorecard,
+    wicketNotifyEnabled,
+    wicketToast,
+    toggleWicketNotifications,
     error,
     status,
     recentBalls,
@@ -383,6 +484,8 @@ export function useLiveMatch() {
     setMyPredictions,
     predictionWindow,
     chatMessages,
+    inningsSummary,
+    offlineSavedAt,
     mergeChatMessages,
     refreshMine,
     refreshPredictionWindow,

@@ -7,6 +7,7 @@ import type {
 } from "../../../shared/types";
 import { getToken, unreachableMessage } from "../lib/api";
 import { navigate } from "../lib/router";
+import { useOnlineStatus } from "../lib/offline";
 import { Card } from "./ui";
 
 /**
@@ -30,6 +31,7 @@ export function PredictionPanel({
 }) {
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const online = useOnlineStatus();
 
   const nextTarget =
     predictionWindow && !predictionWindow.locked
@@ -38,7 +40,7 @@ export function PredictionPanel({
 
   async function submitPrediction(bucket: PredictionBucket) {
     const token = getToken();
-    if (!token || !nextTarget || submitting) return;
+    if (!token || !nextTarget || submitting || !online) return;
     setSubmitting(true);
     setMessage(null);
     try {
@@ -97,13 +99,18 @@ export function PredictionPanel({
                 {nextTarget.over}? Correct bucket earns 10 points,
                 adjacent bucket 3.
               </p>
+              {!online && (
+                <p className="mt-2 text-muted" role="status">
+                  Offline — predictions are disabled until you reconnect.
+                </p>
+              )}
               <div className="mt-3 flex flex-wrap gap-3">
                 {(["0-5", "6-10", "11+"] as PredictionBucket[]).map(
                   (bucket) => (
                     <button
                       key={bucket}
                       type="button"
-                      disabled={submitting}
+                      disabled={submitting || !online}
                       className="rounded-xl border-2 border-emerald2 px-8 py-3 text-lg font-extrabold text-accentText transition-colors hover:bg-emerald2 hover:text-accentInk disabled:opacity-50"
                       onClick={() => void submitPrediction(bucket)}
                       aria-label={`Predict ${bucket} runs in over ${nextTarget.over}`}

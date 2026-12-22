@@ -1,4 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Mic, Square } from "lucide-react";
+import {
+  isVoiceAskSupported,
+  mergeTranscript,
+  speechRecognitionConstructor,
+  voiceErrorMessage,
+  type SpeechRecognitionLike
+} from "../lib/voice";
 import { unreachableMessage } from "../lib/api";
 import { Card, inputClass, primaryButtonClass } from "./ui";
 
@@ -18,6 +26,59 @@ export function AskPanel() {
   const [answer, setAnswer] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Phase 9D Voice Ask: mic only on tap, transcript stays editable,
+  // user reviews and presses Ask — nothing auto-submits, no audio
+  // is stored by this app.
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceSupported = isVoiceAskSupported();
+
+  function toggleVoice() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const Ctor = speechRecognitionConstructor();
+    if (!Ctor) {
+      setVoiceNote(
+        "Voice input is not supported in this browser. You can type your question instead."
+      );
+      return;
+    }
+    const recognition = new Ctor();
+    recognition.lang = "en-IN";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    let finalText = "";
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let i = 0; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      setQuestion(mergeTranscript(finalText, interim));
+    };
+    recognition.onerror = (event) => {
+      setVoiceNote(voiceErrorMessage(event.error));
+      setListening(false);
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
+    setVoiceNote("Listening… speak your question, then review it and press Ask.");
+    setListening(true);
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      setVoiceNote("Voice input could not start. You can type your question instead.");
+    }
+  }
 
   async function submitAsk(questionOverride?: string) {
     const text = (questionOverride ?? question).trim();
@@ -86,7 +147,7 @@ export function AskPanel() {
             placeholder="e.g. How many runs are needed to win?"
           />
         </label>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
             disabled={sending || question.trim().length === 0}
@@ -94,10 +155,31 @@ export function AskPanel() {
           >
             {sending ? "Thinking…" : "Ask"}
           </button>
+          <button
+            type="button"
+            onClick={toggleVoice}
+            aria-pressed={listening}
+            aria-label={listening ? "Stop voice input" : "Ask by voice"}
+            className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface2 px-4 py-2.5 font-semibold text-ivory/90 hover:border-emerald2"
+          >
+            {listening ? (
+              <Square size={16} aria-hidden="true" />
+            ) : (
+              <Mic size={16} aria-hidden="true" />
+            )}
+            {listening ? "Stop" : "Voice"}
+          </button>
           <span className="text-sm text-muted">
             {question.length}/300 · no login needed
+            {!voiceSupported &&
+              " · voice input not supported in this browser"}
           </span>
         </div>
+        {voiceNote && (
+          <p className="text-sm text-muted" role="status">
+            {voiceNote}
+          </p>
+        )}
         {error && (
           <p className="text-wicket" role="alert">
             {error}

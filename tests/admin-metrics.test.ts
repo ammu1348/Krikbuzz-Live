@@ -60,12 +60,12 @@ async function makeWorld(connectedFans?: () => number) {
     connectedFans
   });
   const fanToken = signToken(
-    { id: "fan-1", email: "fan@example.com", role: "fan" },
+    { sub: "fan-1", email: "fan@example.com", role: "fan" },
     env.JWT_SECRET,
     "7d"
   );
   const adminToken = signToken(
-    { id: "admin-1", email: "admin@example.com", role: "admin" },
+    { sub: "admin-1", email: "admin@example.com", role: "admin" },
     env.JWT_SECRET,
     "7d"
   );
@@ -114,7 +114,16 @@ describe("admin metrics (Phase 7)", () => {
       aiCommentary: 0,
       templateCommentary: 0,
       connectedFans: 0,
-      simulatorLive: false
+      simulatorLive: false,
+      // Phase 9C aggregated counters (counts only, since process start)
+      securityEvents: expect.objectContaining({
+        rejectedAuth: expect.any(Number),
+        rateLimit: expect.any(Number),
+        unauthorized: expect.any(Number),
+        invalidRequests: expect.any(Number),
+        rejectedChat: expect.any(Number),
+        wsRejections: expect.any(Number)
+      })
     });
   });
   it("reports the real connected-fans count from the hub callback", async () => {

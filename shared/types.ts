@@ -175,13 +175,21 @@ export interface WsCommentaryMessage {
   source: "ai";
 }
 
+/** Sent when an innings summary is generated/persisted (Phase 9). */
+export interface WsSummaryMessage {
+  type: "summary";
+  matchId: string;
+  summary: InningsSummary;
+}
+
 export type WsServerMessage =
   | BallEvent
   | WsConnectedMessage
   | WsReplayCompleteMessage
   | WsLeaderboardMessage
   | WsChatMessage
-  | WsCommentaryMessage;
+  | WsCommentaryMessage
+  | WsSummaryMessage;
 
 export type PredictionBucket = "0-5" | "6-10" | "11+";
 
@@ -252,4 +260,42 @@ export interface AdminMetrics {
   connectedFans: number;
   /** True when the always-live simulator loop is enabled. */
   simulatorLive: boolean;
+  /**
+   * Phase 9C aggregated security-event counters since process
+   * start. Counts only — no IPs, emails, tokens or payloads.
+   */
+  securityEvents: {
+    since: string;
+    rejectedAuth: number;
+    rateLimit: number;
+    unauthorized: number;
+    invalidRequests: number;
+    rejectedChat: number;
+    wsRejections: number;
+  };
+}
+
+/**
+ * Phase 9 bonus: summary of the latest completed innings.
+ * Exactly three highlights, computed deterministically from the
+ * persisted balls first. `source` is "ai" only when an LLM rewording
+ * of those facts passed grounded validation (every number and player
+ * name checked against the facts); otherwise the labelled template
+ * highlights built from the same facts are served. Persisted per
+ * innings, so repeat views never re-call the LLM.
+ */
+export interface InningsSummary {
+  matchId: string;
+  gameNo: number;
+  innings: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  score: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  /** Exactly 3 grounded highlights. */
+  highlights: [string, string, string];
+  source: "ai" | "template";
+  createdAt: string;
 }

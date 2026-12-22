@@ -18,6 +18,7 @@ import {
 import { PredictionPanel } from "../components/PredictionPanel";
 import { AskPanel } from "../components/AskPanel";
 import { ChatPanel } from "../components/ChatPanel";
+import { SummaryPanel } from "../components/SummaryPanel";
 import { ErrorCard, SkeletonCard } from "../components/ui";
 
 const TABS = [
@@ -93,6 +94,24 @@ export function MatchPage({
           {live.error}
         </p>
       )}
+
+      {/* Phase 9E wicket notifications: foreground only. Permission
+          is asked only when enabling; a closed app gets nothing
+          (no push server), and the label says so. */}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          aria-pressed={live.wicketNotifyEnabled}
+          onClick={() => void live.toggleWicketNotifications()}
+          className="rounded-full border border-line bg-surface px-4 py-1.5 text-sm font-semibold text-ivory/90 hover:border-emerald2"
+        >
+          Wicket alerts: {live.wicketNotifyEnabled ? "On" : "Off"}
+        </button>
+        <span className="text-sm text-muted">
+          Alerts work while the app is open — this is not background
+          push, so a closed app receives nothing.
+        </span>
+      </div>
 
       {/* Tabs */}
       <div
@@ -172,6 +191,10 @@ export function MatchPage({
                   ))}
                 </div>
               )}
+              <SummaryPanel
+                refreshKey={`${scorecard.match.gameNo}-${scorecard.match.innings}-${scorecard.match.status}`}
+                liveSummary={live.inningsSummary}
+              />
               <InningsTables scorecard={scorecard} innings={shownInnings} />
             </div>
           ) : (

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, PublicUser } from "../../../shared/types";
 import { getToken, unreachableMessage } from "../lib/api";
 import { navigate } from "../lib/router";
+import { useOnlineStatus } from "../lib/offline";
 import { Card, inputClass, primaryButtonClass } from "./ui";
 
 /**
@@ -21,6 +22,7 @@ export function ChatPanel({
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const online = useOnlineStatus();
   const listRef = useRef<HTMLUListElement | null>(null);
   // Only auto-scroll when the reader is already near the bottom, so
   // reading older messages is never interrupted by a new arrival.
@@ -37,7 +39,7 @@ export function ChatPanel({
     event.preventDefault();
     const token = getToken();
     const trimmed = text.trim();
-    if (!token || !trimmed || sending) return;
+    if (!token || !trimmed || sending || !online) return;
     setSending(true);
     setError(null);
     try {
@@ -125,12 +127,13 @@ export function ChatPanel({
           <div className="flex items-center gap-3">
             <button
               type="submit"
-              disabled={sending || text.trim().length === 0}
+              disabled={sending || !online || text.trim().length === 0}
               className={primaryButtonClass}
             >
               {sending ? "Checking…" : "Send"}
             </button>
             <span className="text-sm text-muted">
+              {!online && "Offline — sending is disabled. "}
               {text.length}/500 · max 5 messages every 10 seconds ·
               every message is moderated
             </span>

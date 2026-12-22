@@ -32,6 +32,7 @@
 | 14 | Secret checks (repo + history + hosting) | Pending |
 | 15 | Hosting decision through 31 Jan 2027 | Pending — decision not taken |
 | 16 | Final submission before deadline | Pending |
+| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Built in working copy; laptop verification + push + deploy pending. Redis/background push not built |
 
 ---
 
@@ -319,3 +320,48 @@
 | 2026-12-22 | Production build | Passed, 1597 modules, 6.93s (laptop) |
 | 2026-12-22 | Screenshots | 5 genuine live captures added to README (home, live match, leaderboard, auth, admin) |
 |  | Hosting decision to 31 Jan 2027 | Pending |
+
+
+## 17. Phase 9 bonus: AI innings summary — Pending laptop/deploy verification
+
+- Built: `GET /api/matches/:id/summary` (public, rate limited),
+  deterministic facts (total/top scorer/best bowler), LLM rewording
+  only with grounded number/player validation, labelled template
+  fallback, persisted once per innings (migration
+  `003_innings_summaries.sql`), Scorecard-tab panel with
+  loading/empty/error states and AI/Template label. Mock-LLM unit
+  tests cover facts, invented-number/player rejection, fallback,
+  persistence/idempotency, concurrency and the empty state.
+- Who: Ammu, on her laptop, then Render.
+- How:
+  1. Copy the Phase 9 zip over the project; run `npm run migrate`
+     (applies migration 003 to Neon; server boot also runs
+     migrations idempotently, but run it explicitly and keep the
+     output as evidence).
+  2. `npm test`, `npm run typecheck`, `npm run build` — record
+     exact counts; rerun the full suite because code changed.
+  3. Local browser: Live Match → Scorecard tab → Innings summary
+     panel (empty state before an innings completes, three
+     highlights + AI/Template label after), light + dark, mobile
+     width.
+  4. `git status --short` (no `.env`), explicit-path staging,
+     commit, push.
+  5. Manual Render deploy; recheck the panel on the live site and
+     rerun deployed smoke. Note: the first live view of a completed
+     innings may spend one LLM call; the label shown is the truth.
+- Done when: laptop tests/typecheck/build pass, the panel is
+  screenshot-verified locally and live, and the commit is pushed.
+  Until then do not claim the bonus is deployed. Redis pub/sub
+  and background push remain not done and unclaimed; wicket
+  alerts are foreground-only.
+
+
+## Phase 9 bonus verification (before claiming it)
+- [ ] Apply zip, `npm run migrate` (003), `npm test`,
+      `npm run typecheck`, `npm run build`, `npm audit`
+      (never `audit fix --force`).
+- [ ] Manual browser checklist in `PHASE9_TEST_REPORT.md`
+      (summary, install/offline, voice, wicket alerts, admin
+      security events, light/dark/mobile).
+- [ ] Explicit-path `git add`, status review, commit, push,
+      manual Render deploy, live smoke + checklist again live.
