@@ -36,11 +36,36 @@ export function createApp(deps: {
   pool?: DbPool;
   /** Real current WebSocket client count (admin metrics). */
   connectedFans?: () => number;
+  /** Built-frontend directory override (tests). */
+  clientDist?: string;
 }) {
   const app = express();
   app.disable("x-powered-by");
-  app.use(helmet());
-  app.use(cors({ origin: deps.env.CLIENT_ORIGIN }));
+  if (deps.env.NODE_ENV === "production") {
+    // Render terminates TLS at its proxy; trust one hop so req.ip /
+    // rate limiting see the real client, not the proxy.
+    app.set("trust proxy", 1);
+  }
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", "data:"],
+          connectSrc: ["'self'", "ws:", "wss:"],
+          fontSrc: ["'self'", "data:"]
+        }
+      }
+    })
+  );
+  // Production serves the frontend same-origin: no CORS allowance
+  // unless CLIENT_ORIGIN is explicitly set. Dev defaults to Vite.
+  const corsOrigin =
+    deps.env.CLIENT_ORIGIN ??
+    (deps.env.NODE_ENV === "production" ? false : "http://localhost:5173");
+  app.use(cors({ origin: corsOrigin }));
   app.use(express.json({ limit: "100kb" }));
 
   app.use("/api", createHealthRouter());
@@ -85,10 +110,33 @@ export function createApp(deps: {
   // In production one Node service serves the built React app too.
   // Resolved from the project root (the working directory in production),
   // so it works both under tsx in development and compiled in production.
-  const clientDist = path.resolve(process.cwd(), "client/dist");
+  const clientDist =
+    deps.clientDist ?? path.resolve(process.cwd(), "client/dist");
   if (existsSync(clientDist)) {
-    app.use(express.static(clientDist));
-    app.get("*", (_req, res) => res.sendFile(path.join(clientDist, "index.html")));
+    app.use(
+      express.static(clientDist, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            // Vite content-hashed bundles: safe to cache forever.
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          } else if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-cache");
+          } else {
+            // Stadium images etc.: stable names, cache a day.
+            res.setHeader("Cache-Control", "public, max-age=86400");
+          }
+        }
+      })
+    );
+    // SPA fallback for deep links (/auth, /match/demo, /leaderboard,
+    // /admin). /api is already handled above; missing files with an
+    // extension 404 honestly instead of returning HTML.
+    app.get("*", (req, res, next) => {
+      if (path.extname(req.path)) return next();
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(path.join(clientDist, "index.html"));
+    });
   }
 
   app.use(errorHandler);

@@ -373,12 +373,48 @@ evaluation. The default is `false`.
 
 ## Deployment and scaling
 
-One Render service plus Neon PostgreSQL. Free tiers are a known risk:
-Render Free sleeps after 15 minutes idle and shares 750 instance-hours
-per workspace per month; Neon Free allows 100 CU-hours, while continuous
-2.5-second writes at minimum compute need roughly 186 CU-hours per month.
-Hosting and LLM provider stay configurable through environment variables,
-and no paid service is purchased without explicit approval.
+One Render web service (Singapore, `render.yaml` blueprint) plus Neon
+PostgreSQL (Singapore). The single Node process serves the REST API,
+the native WebSocket feed and the built React frontend same-origin
+(no CORS in production), binds `0.0.0.0:$PORT`, trusts one proxy hop,
+and shuts down gracefully on SIGTERM (simulator stop, owner-checked
+lease release, WebSocket close, bounded HTTP drain) so Render
+deploys hand over cleanly. Hashed frontend assets are cached
+immutable for a year; `index.html` is `no-cache`; SPA deep links
+(`/auth`, `/match/demo`, `/leaderboard`, `/admin`) fall back to the
+app shell while unknown `/api` routes stay JSON 404.
+
+Migrations run idempotently on every boot (`schema_migrations`
+tracking, one transaction per file), so deploys need no manual
+database step; the admin account is upserted from `ADMIN_*` env vars
+when present. Secrets exist only as dashboard env vars
+(`sync: false` in the blueprint), never in the repo, and env
+validation fails fast naming the variable without echoing values.
+`GET /api/health` is deliberately DB-independent — it is Render's
+health check, and a transient database blip must not restart-loop
+the service; database/simulator health shows in Admin metrics.
+The pool is capped at 5 connections for the single instance on Neon
+free tier, and `sslmode=require` connection strings are normalised
+to explicit `verify-full`.
+
+Single-instance safety: the simulator holds a DB lease (only the
+lease owner ticks; owner-checked release on shutdown) and the
+commentary worker claims jobs with `FOR UPDATE SKIP LOCKED`, so an
+accidental second instance cannot double-generate balls or
+commentary. `autoDeploy` is off during evaluation — deploys are
+manual so a push never restarts the live demo unexpectedly.
+
+Free tiers are a known risk: Render Free sleeps after 15 minutes
+idle (match pauses in time, resumes from persisted state on wake;
+seq never gaps) and shares 750 instance-hours per workspace per
+month; Neon Free allows 100 CU-hours while continuous 2.5-second
+writes at minimum compute need roughly 186 CU-hours per month, so
+the database can suspend around day 16-17. `DEPLOYMENT.md` documents
+the options honestly; no paid service is purchased without explicit
+approval, and upgrading needs no code change. Deployment
+verification is scripted and read-only: `npm run smoke` and
+`npm run load:test` (50 WebSocket clients, delivery latency,
+missed/duplicate/order checks, reconnect replay).
 
 Scaling path: stateless API instances behind a load balancer, Redis
 pub/sub for cross-instance WebSocket fan-out, a single leased simulator

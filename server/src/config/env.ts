@@ -7,7 +7,10 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
   JWT_EXPIRES_IN: z.string().default("7d"),
-  CLIENT_ORIGIN: z.string().default("http://localhost:5173"),
+  // Optional. In production the frontend is served same-origin by this
+  // service, so no CORS origin is needed; leave unset on Render. Locally
+  // the Vite dev server origin is used when unset (see app.ts).
+  CLIENT_ORIGIN: z.string().min(1).optional(),
   ALLOW_SIMULATOR_PAUSE: z
     .enum(["true", "false"])
     .default("false")
@@ -41,12 +44,23 @@ const envSchema = z.object({
 export type Env = z.infer<typeof envSchema>;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = envSchema.safeParse(source);
+  // Dashboard env editors often leave optional vars present but empty;
+  // treat "" as unset so defaults/optionals behave as documented.
+  const cleaned = Object.fromEntries(
+    Object.entries(source).filter(([, value]) => value !== "")
+  );
+  const parsed = envSchema.safeParse(cleaned);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
       .join("; ");
+    // Names and rules only — never echo a provided value (secrets).
     throw new Error(`Invalid environment configuration: ${issues}`);
+  }
+  if (parsed.data.NODE_ENV === "production" && !parsed.data.DATABASE_URL) {
+    throw new Error(
+      "Invalid environment configuration: DATABASE_URL is required in production"
+    );
   }
   return parsed.data;
 }

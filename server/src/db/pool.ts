@@ -77,11 +77,33 @@ export function attachClientErrorHandler(
   });
 }
 
+/**
+ * Neon connection strings ship sslmode=require. Current pg treats
+ * prefer/require/verify-ca as aliases for verify-full but warns they
+ * will weaken in pg v9. Rewrite those modes to explicit verify-full
+ * (same verification today, no warning, no silent weakening later).
+ */
+export function normalizeDatabaseUrl(databaseUrl: string): string {
+  try {
+    const url = new URL(databaseUrl);
+    const mode = url.searchParams.get("sslmode");
+    if (mode === "prefer" || mode === "require" || mode === "verify-ca") {
+      url.searchParams.set("sslmode", "verify-full");
+    }
+    return url.toString();
+  } catch {
+    return databaseUrl;
+  }
+}
+
 export function createPool(databaseUrl: string, nodeEnv = "development"): DbPool {
   const pool = new pg.Pool({
-    connectionString: databaseUrl,
+    connectionString: normalizeDatabaseUrl(databaseUrl),
     ssl: sslOptionsFor(databaseUrl, nodeEnv),
-    max: 10,
+    // Single instance on Neon free tier: simulator tick + commentary
+    // worker + API share 5 connections; more only burns compute.
+    max: 5,
+    idleTimeoutMillis: 30_000,
     // TCP keep-alive so dead idle sockets are noticed sooner, and a
     // bounded connect wait so a stalled database fails a query in
     // 10s instead of hanging the request/tick indefinitely.

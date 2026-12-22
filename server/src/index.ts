@@ -19,6 +19,8 @@ import {
 import { createSimulatorLoop } from "./simulator/loop.js";
 import { createRealtimeHub } from "./realtime/hub.js";
 import { createApp } from "./app.js";
+import { runMigrations } from "./db/migrate.js";
+import { hashPassword } from "./auth/password.js";
 
 const env = loadEnv();
 if (!env.DATABASE_URL) {
@@ -27,6 +29,29 @@ if (!env.DATABASE_URL) {
 }
 
 const pool = createPool(env.DATABASE_URL, env.NODE_ENV);
+// Idempotent migrations on every boot (schema_migrations tracks what
+// already ran), so a fresh Neon database or a new migration needs no
+// manual step on Render. Fail fast: serving against a half-migrated
+// schema is worse than not starting.
+const appliedMigrations = await runMigrations(pool);
+console.log(
+  appliedMigrations.length
+    ? `Migrations applied: ${appliedMigrations.join(", ")}`
+    : "Database schema up to date"
+);
+// Optional admin seed from env (idempotent upsert). Set ADMIN_EMAIL +
+// ADMIN_PASSWORD in the Render dashboard; the password value is only
+// ever read from env, hashed, and never logged. Each boot resets the
+// admin password to the env value — rotate by changing the env var.
+const users = createUserRepository(poolQuery(pool));
+if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+  const admin = await users.upsertAdmin({
+    name: process.env.ADMIN_NAME || "Admin",
+    email: process.env.ADMIN_EMAIL.trim().toLowerCase(),
+    passwordHash: await hashPassword(process.env.ADMIN_PASSWORD)
+  });
+  console.log(`Admin ready: ${admin.email} (role: ${admin.role})`);
+}
 const matches = createMatchRepository(pool);
 const predictions = createPredictionRepository(pool);
 // Phase 5 fan chat: word list, then Gemini moderation (LLM_* env).
@@ -115,7 +140,7 @@ console.log(
 
 const app = createApp({
   env,
-  users: createUserRepository(poolQuery(pool)),
+  users,
   matches,
   simulator,
   predictions,
@@ -144,8 +169,11 @@ if (env.SIMULATOR_ENABLED) {
 const server = createServer(app);
 hub.attach(server);
 
-server.listen(env.PORT, () => {
-  console.log(`Krikbuzz Live server listening on http://localhost:${env.PORT}`);
+// 0.0.0.0: Render routes external traffic to PORT on all interfaces.
+server.listen(env.PORT, "0.0.0.0", () => {
+  console.log(
+    `Krikbuzz Live server listening on port ${env.PORT} (${env.NODE_ENV})`
+  );
 });
 
 let shuttingDown = false;
@@ -159,7 +187,12 @@ async function shutdown() {
   // lease expiry. Failure only logs; shutdown continues either way.
   await releaseLeaseWithTimeout(simulator);
   await hub.close();
-  server.close();
+  // Stop accepting, let in-flight requests finish, but never hang a
+  // Render deploy: force-exit after 10s.
+  await Promise.race([
+    new Promise<void>((resolve) => server.close(() => resolve())),
+    new Promise<void>((resolve) => setTimeout(resolve, 10_000))
+  ]);
   await pool.end();
   process.exit(0);
 }

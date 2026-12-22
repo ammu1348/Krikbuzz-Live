@@ -14,7 +14,9 @@
     "migrate": "tsx server/src/db/migrate-cli.ts",
     "seed:admin": "tsx server/src/db/seed-admin.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit"
+    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
+    "smoke": "node scripts/smoke.mjs",
+    "load:test": "node scripts/load-test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

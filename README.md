@@ -7,13 +7,18 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phases 1-6 verified on the participant's laptop and pushed
+> Status: Phases 1-7 verified on the participant's laptop and pushed
 > (live match simulator, deterministic scorecard, native WebSocket
 > broadcast with reconnect replay, predictions with a live
 > leaderboard, fan chat with AI moderation, grounded AI commentary
-> and Ask the Match). Phase 7 premium UI (five pages, light/dark
-> theme, admin metrics) is built and tested in the development
-> environment, pending laptop verification.
+> and Ask the Match, premium five-page UI with admin metrics).
+> Phase 8 (deployment preparation) is in progress.
+
+## Live demo
+
+Deployment is prepared (see `DEPLOYMENT.md`); the live URL will be
+added here once the Render service is created and verified. The demo
+is a simulated match with fictional teams — no real match data.
 
 ## Stack
 
@@ -387,8 +392,11 @@ the participant can explain the submitted code in the technical walkthrough.
 
 ## Limitations
 
-- Free hosting tiers sleep when idle and cap monthly compute; the live
-  deployment plan and costs are documented in `ARCHITECTURE.md`.
+- Free hosting tiers sleep when idle and cap monthly compute; the
+  deployment guide, honest free-tier limits and hosting options are
+  in `DEPLOYMENT.md`. Verify a deployment any time with
+  `npm run smoke -- <url>` and `npm run load:test -- <url>`
+  (50-client WebSocket delivery + reconnect replay, read-only).
 - AI commentary is labelled `ai` or `template` (fallback) so generated and
   deterministic lines are never confused.
 - Chat moderation needs `LLM_API_KEY`; without it (or when the LLM is

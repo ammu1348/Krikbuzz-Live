@@ -1,0 +1,56 @@
+# Krikbuzz Live — one Render web service serving API + WebSocket +
+# built frontend, Neon PostgreSQL (Singapore) as the database.
+#
+# Plan starts as `free` so creating this service costs nothing.
+# Upgrading later (Render dashboard -> Settings -> Instance Type ->
+# Starter) needs NO code or config change; see DEPLOYMENT.md for the
+# honest free-tier limits and the hosting options. No paid service
+# is enabled by this file.
+#
+# autoDeploy is OFF on purpose: during evaluation a surprise deploy
+# (or a broken push) must never restart the live demo. Deploy
+# manually from the dashboard ("Manual Deploy" -> "Deploy latest
+# commit") when you choose. Revisit after submission if you want.
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SIMULATOR_INTERVAL_MS
+        value: "2500"
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: ALLOW_SIMULATOR_PAUSE
+        value: "false"
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: COMMENTARY_BATCH_SIZE
+        value: "72"
+      - key: COMMENTARY_MAX_WAIT_MS
+        value: "180000"
+      # Secrets: sync:false = Render prompts for the value in the
+      # dashboard; values never live in this repo. Paste them yourself.
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      # Optional admin seed on boot (idempotent upsert). Leave unset
+      # if the admin already exists in Neon.
+      - key: ADMIN_NAME
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

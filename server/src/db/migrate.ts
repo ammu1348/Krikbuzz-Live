@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DbPool } from "./pool.js";
@@ -11,9 +12,18 @@ export async function runMigrations(
   pool: DbPool,
   migrationsDir?: string
 ): Promise<string[]> {
+  // Dev (tsx): server/src/db -> project root is 3 ups. Compiled:
+  // server/dist/server/src/db -> project root is 5 ups. cwd is the
+  // project root on Render and locally. First existing candidate wins.
+  const here = path.dirname(fileURLToPath(import.meta.url));
   const dir =
     migrationsDir ??
-    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../migrations");
+    [
+      path.resolve(process.cwd(), "migrations"),
+      path.resolve(here, "../../../migrations"),
+      path.resolve(here, "../../../../../migrations")
+    ].find((candidate) => existsSync(candidate)) ??
+    path.resolve(process.cwd(), "migrations");
 
   const client = await pool.connect();
   try {
