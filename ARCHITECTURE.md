@@ -203,7 +203,7 @@ prediction, top 100, total points desc, correct count desc, user id
 asc, sequential ranks. `GET /predictions/me` returns the caller's own
 history across game cycles.
 
-## Fan chat + moderation (Phase 5 — built, pending laptop verification)
+## Fan chat + moderation (Phase 5 — verified on laptop, pushed)
 
 `POST /api/matches/:id/chat {text}` (any logged-in user) and public
 `GET /api/matches/:id/chat` (last 100 approved, oldest first,
@@ -236,12 +236,14 @@ Abusive verdict -> 422. No key, unsupported provider, timeout, HTTP
 error (including quota), malformed or inconsistent verdict ->
 moderation unavailable -> 503 fail-closed: nothing persisted, nothing
 broadcast, never silently approved. Other providers (e.g. Groq) can
-be added behind the same `ChatModerator` interface in Phase 6; until
-then they also fail closed.
+be added behind the same `ChatModerator` interface; until then they
+also fail closed. The Gemini call itself now lives in the shared
+structured-JSON client `server/src/ai/gemini.ts` (Phase 6), reused by
+moderation, commentary and Ask with identical key handling.
 
 Pool resilience (`server/src/db/pool.ts`): an `error` listener on
-the pg pool logs idle-client connection drops (e.g. Neon resetting
-an idle socket) instead of letting Node crash on the unhandled
+the pg pool logs idle-client and checked-out-client connection
+drops (e.g. Neon resetting a socket) instead of letting Node crash on the unhandled
 'error' event; the pool discards the dead client and reconnects on
 the next query. `keepAlive` is enabled and
 `connectionTimeoutMillis` is 10s so a stalled database fails fast.
@@ -260,18 +262,65 @@ deduplicated by message id; text renders as React text only (never
 HTML); 422/429/503 show honest errors and keep the draft for
 edit/retry.
 
-## AI design (Phase 6)
+## AI commentary + Ask the Match (Phase 6 — built, pending laptop verification)
 
-- Commentary: asynchronous worker claims jobs in batches, requests
-  structured JSON lines grounded only in ball data, validates sequence
-  numbers and numeric values, and stores the result on the ball. A
-  labelled template fallback shows immediately and is replaced when the
-  AI line arrives. The live feed never waits for the LLM.
-- Moderation: built in Phase 5 (section above) — word-list first,
-  then structured LLM check, fail-closed 503 when unavailable.
-- Ask the Match: the LLM only classifies intent into an allowlist;
-  predefined parameterized SQL computes the answer, so numbers are never
-  invented. Unsupported questions get an honest refusal.
+Shared client (`server/src/ai/gemini.ts`): one Gemini
+`generateContent` structured-JSON call pattern for moderation,
+commentary and Ask — key in the `x-goog-api-key` header (server-only,
+never in the URL), untrusted text as JSON data under a separate
+system instruction, `AbortController` timeout, Zod validation by the
+caller. Every failure (no key, unsupported provider, timeout, HTTP
+error incl. quota, malformed JSON) throws `AiUnavailableError`;
+callers decide the fallback. The LLM is never trusted for
+authoritative numbers anywhere.
+
+Commentary worker (`server/src/ai/commentary.ts`): the tick already
+stores a labelled template line and a pending `commentary_jobs` row
+per ball, so the feed never waits. The worker polls (default 5s,
+`COMMENTARY_POLL_MS`), single-flight, and flushes a batch when it is
+full or the oldest ready job has waited long enough. Quota math:
+34,560 balls/day at 2.5s/ball; default batch 72 or 180s
+(`COMMENTARY_BATCH_SIZE` / `COMMENTARY_MAX_WAIT_MS`) is ~480 LLM
+calls/day with up to ~3 minutes Template->AI delay. Lower values
+trade quota for speed in a demo. Chat moderation and Ask share the
+same provider quota. `COMMENTARY_MODEL` optionally overrides
+`LLM_MODEL` for commentary only. Claims run in a transaction with
+`FOR UPDATE SKIP LOCKED` on PostgreSQL (two workers never claim the
+same seq; pg-mem lacks SKIP LOCKED so tests claim with plain
+`FOR UPDATE`, still correct); `processing` jobs stale over 2 minutes
+are reclaimable after a crash. Facts per ball come from the
+persisted row (names, outcome, runs, score, wickets, overs); the
+model returns a JSON array `[{seq, commentary}]` (20s timeout).
+Validation per line: seq in batch (duplicates first-wins, foreign
+seqs ignored), 10-180 chars, every number in the line must be in
+that ball's facts (a decimal only as the exact overs notation), and
+no known player outside the delivery may be named. Applied lines
+update the ball only where `commentary_source <> 'ai'` (idempotent),
+delete the job, and broadcast
+`{"type":"commentary","seq":...,"source":"ai"}`; the client updates
+in place and badges each ball AI or Template. Rejected/malformed/
+unavailable batches keep the template, retry with exponential
+backoff (30s doubling, cap 10min), and after 3 attempts mark the
+job `failed` with `last_error` — never silently skipped. No key:
+jobs stay pending, one log line, template lines keep serving. The
+worker catches all errors and stops gracefully on shutdown.
+
+Ask (`server/src/ai/ask.ts`): `POST /api/matches/:id/ask {question}`
+-> `{answer}`, guest-accessible, 20/min per IP, Zod 1-300 chars,
+404 unknown match. Injection/secret-extraction patterns are refused
+deterministically before any model call. Otherwise the LLM
+classifies into an allowlisted intent (current_score,
+target_and_required_rate, top_scorer, best_bowler, last_over,
+partnership, leaderboard_top, recent_wickets, unsupported) plus
+Zod-validated params (innings/over); it never sees the score, writes
+SQL, or supplies numbers. Answers are built deterministically from
+the scorecard (derived from persisted balls), the leaderboard query,
+and parameterized SQL for the last over. LLM unavailable/malformed
+falls back to a deterministic keyword router; an LLM "unsupported"
+verdict is respected. Unsupported answers honestly list what Ask can
+answer. No new migration and no new dependencies were needed for
+Phase 6: the Phase 1 schema already had `commentary_jobs` and the
+commentary columns.
 
 ## Safety: always-live demo
 

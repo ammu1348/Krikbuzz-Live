@@ -7,6 +7,11 @@ import { createPredictionRepository } from "./predictions/predictions.js";
 import { createChatRepository, createChatService } from "./chat/chat.js";
 import { createGeminiModerator } from "./chat/moderation.js";
 import {
+  createCommentaryWorker,
+  createGeminiCommentaryGenerator
+} from "./ai/commentary.js";
+import { createAskClassifier, createAskService } from "./ai/ask.js";
+import {
   createSimulatorService,
   releaseLeaseWithTimeout
 } from "./simulator/tick.js";
@@ -39,6 +44,19 @@ if (!env.LLM_API_KEY) {
     "Chat moderation: LLM_API_KEY not set — chat sends will return 503 (fail closed)"
   );
 }
+// Phase 6 Ask the Match: LLM classifies intent only; answers are
+// built deterministically from the database. Without a key the
+// keyword router classifies instead, so Ask still works grounded.
+const ask = createAskService({
+  pool,
+  matches,
+  predictions,
+  classifier: createAskClassifier({
+    provider: env.LLM_PROVIDER,
+    model: env.LLM_MODEL,
+    apiKey: env.LLM_API_KEY
+  })
+});
 const simulator = createSimulatorService({ pool });
 
 // Phase 3 realtime hub: rooms + replay on /ws?matchId=demo&since=seq.
@@ -61,6 +79,32 @@ async function publishBall(
   }
 }
 
+// Phase 6 AI commentary worker: batches pending commentary jobs
+// (default 72 balls or 3 minutes, ~480 LLM calls/day at one ball
+// per 2.5s) and replaces template lines with validated AI lines,
+// broadcast as {type:"commentary"}. It never blocks the simulator
+// and never crashes the process; without LLM_API_KEY jobs stay
+// pending and labelled template lines keep serving.
+const commentaryWorker = createCommentaryWorker({
+  pool,
+  generator: createGeminiCommentaryGenerator({
+    provider: env.LLM_PROVIDER,
+    model: env.COMMENTARY_MODEL ?? env.LLM_MODEL,
+    apiKey: env.LLM_API_KEY
+  }),
+  options: {
+    batchSize: env.COMMENTARY_BATCH_SIZE,
+    maxWaitMs: env.COMMENTARY_MAX_WAIT_MS,
+    pollMs: env.COMMENTARY_POLL_MS,
+    onCommentary: (update) => hub.broadcastCommentary(update)
+  }
+});
+commentaryWorker.start();
+console.log(
+  `AI commentary worker: batch ${env.COMMENTARY_BATCH_SIZE} balls or ` +
+    `${Math.round(env.COMMENTARY_MAX_WAIT_MS / 1000)}s max wait`
+);
+
 const app = createApp({
   env,
   users: createUserRepository(poolQuery(pool)),
@@ -68,6 +112,7 @@ const app = createApp({
   simulator,
   predictions,
   chat,
+  ask,
   onChat: (message) => hub.broadcastChat(message),
   onBall: publishBall
 });
@@ -98,6 +143,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   await simulatorLoop.stop();
+  await commentaryWorker.stop();
   // Release the simulator lease (owner-checked, bounded timeout) so a
   // restarted process ticks immediately instead of waiting ~30s for
   // lease expiry. Failure only logs; shutdown continues either way.

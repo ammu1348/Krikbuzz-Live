@@ -161,12 +161,27 @@ export interface WsLeaderboardMessage {
   leaderboard: LeaderboardEntry[];
 }
 
+/**
+ * Sent when the async AI commentary worker replaces a ball's
+ * template line with a validated AI line (Phase 6). Clients update
+ * the ball with this seq in place; source is always "ai" here
+ * because template lines arrive with the ball itself.
+ */
+export interface WsCommentaryMessage {
+  type: "commentary";
+  matchId: string;
+  seq: number;
+  commentary: string;
+  source: "ai";
+}
+
 export type WsServerMessage =
   | BallEvent
   | WsConnectedMessage
   | WsReplayCompleteMessage
   | WsLeaderboardMessage
-  | WsChatMessage;
+  | WsChatMessage
+  | WsCommentaryMessage;
 
 export type PredictionBucket = "0-5" | "6-10" | "11+";
 

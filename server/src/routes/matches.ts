@@ -15,6 +15,8 @@ import {
   type ChatService
 } from "../chat/chat.js";
 import { ModerationUnavailableError } from "../chat/moderation.js";
+import type { AskService } from "../ai/ask.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 import type { ChatMessage } from "../../../shared/types.js";
 import type { PublishBall, SimulatorService } from "../simulator/tick.js";
 
@@ -30,6 +32,11 @@ const chatSchema = z.object({
   text: z.string().trim().min(1).max(500)
 });
 
+const askSchema = z.object({
+  // Trimmed length 1-300; whitespace-only is empty after trim -> 400.
+  question: z.string().trim().min(1).max(300)
+});
+
 const predictionSchema = z.object({
   innings: z.number().int().min(1).max(2),
   over: z.number().int().min(1).max(20),
@@ -42,6 +49,8 @@ export function createMatchesRouter(deps: {
   jwtSecret: string;
   predictions?: PredictionRepository;
   chat?: ChatService;
+  ask?: AskService;
+  askRateLimit?: { windowMs: number; max: number };
   /** Broadcast an approved, persisted chat message (Phase 5). */
   onChat?: (message: ChatMessage) => void;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
@@ -273,6 +282,32 @@ export function createMatchesRouter(deps: {
                 "Chat moderation is unavailable right now, so your message was not sent. Please retry in a moment."
             });
           }
+          return next(error);
+        }
+      }
+    );
+  }
+
+  // --- Phase 6: Ask the Match ---
+  if (deps.ask) {
+    const ask = deps.ask;
+    // POST /api/matches/:id/ask {question} -> {answer} (contract).
+    // Guest-accessible, rate limited per IP. The LLM only classifies
+    // intent; the answer's numbers come deterministically from the
+    // database. Unsupported/injection questions get an honest
+    // refusal as the answer, not an error.
+    router.post(
+      "/:id/ask",
+      rateLimit(deps.askRateLimit ?? { windowMs: 60_000, max: 20 }),
+      async (req, res, next) => {
+        try {
+          const input = askSchema.parse(req.body);
+          const answer = await ask.ask(req.params.id, input.question);
+          if (answer === null) {
+            return res.status(404).json({ error: "Match not found" });
+          }
+          return res.json({ answer });
+        } catch (error) {
           return next(error);
         }
       }

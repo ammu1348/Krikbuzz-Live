@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  AiUnavailableError,
+  createGeminiJsonClient
+} from "../ai/gemini.js";
+
+export { DEFAULT_LLM_MODEL } from "../ai/gemini.js";
 
 /**
  * Phase 5 chat moderation pipeline, in order:
@@ -105,7 +111,6 @@ const verdictSchema = z.object({
   category: z.enum(["ok", "abuse", "harassment", "hate", "sexual", "spam", "other"])
 });
 
-export const DEFAULT_LLM_MODEL = "gemini-3.5-flash-lite";
 // 6s, still short: the first (cold) Gemini call on a real laptop
 // exceeded the earlier 3.5s and a normal message failed closed with
 // 503 before succeeding on retry (2026-12-22).
@@ -127,13 +132,12 @@ const SYSTEM_PROMPT = [
 type FetchFn = typeof fetch;
 
 /**
- * Gemini moderator. Provider stays configurable through env
+ * Gemini moderator, built on the shared structured-JSON client
+ * (server/src/ai/gemini.ts). Provider stays configurable through env
  * (LLM_PROVIDER / LLM_MODEL / LLM_API_KEY); other providers can be
- * added behind the same ChatModerator interface in Phase 6. Until
- * then an unsupported provider or a missing key means moderation is
+ * added behind the same ChatModerator interface. Until then an
+ * unsupported provider or a missing key means moderation is
  * unavailable and chat sends fail closed — never silently approved.
- * The API key is server-only: sent as a header, never to the client
- * and never in the URL.
  */
 export function createGeminiModerator(options: {
   apiKey?: string;
@@ -142,84 +146,31 @@ export function createGeminiModerator(options: {
   timeoutMs?: number;
   fetchFn?: FetchFn;
 }): ChatModerator {
-  const provider = (options.provider ?? "gemini").toLowerCase();
-  const model = options.model?.trim() || DEFAULT_LLM_MODEL;
+  const client = createGeminiJsonClient(options);
   const timeoutMs = options.timeoutMs ?? DEFAULT_MODERATION_TIMEOUT_MS;
-  const fetchFn = options.fetchFn ?? fetch;
 
   return {
     async moderate(text) {
-      if (provider !== "gemini") {
-        throw new ModerationUnavailableError(
-          `LLM provider "${provider}" is not supported for moderation yet`
-        );
-      }
-      if (!options.apiKey) {
-        throw new ModerationUnavailableError(
-          "Chat moderation is not configured (LLM_API_KEY is not set)"
-        );
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let response: Response;
-      try {
-        response = await fetchFn(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-          {
-            method: "POST",
-            signal: controller.signal,
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": options.apiKey
-            },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-              contents: [
-                {
-                  role: "user",
-                  // The fan text is JSON-encoded data, so quotes or
-                  // instruction-like text inside it cannot break out
-                  // and pose as a system/developer instruction.
-                  parts: [{ text: JSON.stringify({ message: text }) }]
-                }
-              ],
-              generationConfig: {
-                temperature: 0,
-                maxOutputTokens: 64,
-                responseMimeType: "application/json"
-              }
-            })
-          }
-        );
-      } catch {
-        // Network failure or our own timeout abort: no verdict.
-        throw new ModerationUnavailableError();
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!response.ok) {
-        // Includes quota (429) and auth errors: no verdict.
-        throw new ModerationUnavailableError();
-      }
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        throw new ModerationUnavailableError();
-      }
-      const parts = (
-        payload as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        }
-      )?.candidates?.[0]?.content?.parts;
-      const raw = Array.isArray(parts)
-        ? parts.map((part) => part.text ?? "").join("")
-        : "";
       let parsed: unknown;
       try {
-        parsed = JSON.parse(raw);
-      } catch {
-        throw new ModerationUnavailableError();
+        parsed = await client.generateJson({
+          systemPrompt: SYSTEM_PROMPT,
+          // The fan text is JSON-encoded data, so quotes or
+          // instruction-like text inside it cannot break out and
+          // pose as a system/developer instruction.
+          userData: { message: text },
+          maxOutputTokens: 64,
+          timeoutMs
+        });
+      } catch (error) {
+        if (error instanceof AiUnavailableError) {
+          throw new ModerationUnavailableError(
+            client.unavailableReason
+              ? `Chat moderation is not configured (${client.unavailableReason})`
+              : undefined
+          );
+        }
+        throw error;
       }
       const verdict = verdictSchema.safeParse(parsed);
       if (!verdict.success) throw new ModerationUnavailableError();

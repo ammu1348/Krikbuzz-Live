@@ -61,6 +61,11 @@ export default function App() {
   const [chatText, setChatText] = useState("");
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatSending, setChatSending] = useState(false);
+  // Phase 6: Ask the Match panel (guest-accessible).
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askAnswer, setAskAnswer] = useState<string | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [askSending, setAskSending] = useState(false);
   const chatListRef = useRef<HTMLUListElement | null>(null);
   // Only auto-scroll when the reader is already near the bottom, so
   // reading older messages is never interrupted by a new arrival.
@@ -171,6 +176,21 @@ export default function App() {
         if (message.type === "ball") {
           const ball = message;
           chain = chain.then(() => tracker.handle(ball)).then(() => undefined);
+        } else if (message.type === "commentary") {
+          // AI line replaces the template in place, by seq.
+          if (!cancelled) {
+            setRecentBalls((previous) =>
+              previous.map((ball) =>
+                ball.seq === message.seq
+                  ? {
+                      ...ball,
+                      commentary: message.commentary,
+                      commentarySource: message.source
+                    }
+                  : ball
+              )
+            );
+          }
         } else if (message.type === "chat") {
           if (!cancelled) mergeChatMessages([message.message]);
         } else if (message.type === "leaderboard") {
@@ -387,6 +407,42 @@ export default function App() {
       ? { innings: predictionWindow.innings, over: predictionWindow.over }
       : null;
 
+  async function submitAsk(questionOverride?: string) {
+    const question = (questionOverride ?? askQuestion).trim();
+    if (!question || askSending) return;
+    if (questionOverride) setAskQuestion(questionOverride);
+    setAskSending(true);
+    setAskError(null);
+    try {
+      const res = await fetch("/api/matches/demo/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 429) {
+          throw new Error("Too many questions — please wait a minute and retry.");
+        }
+        if (res.status >= 500) {
+          throw new Error("Could not reach the server. Please retry in a moment.");
+        }
+        throw new Error(data.error ?? "Question could not be answered");
+      }
+      setAskAnswer(data.answer as string);
+    } catch (error) {
+      setAskError(
+        error instanceof TypeError
+          ? "Could not reach the server. Please retry in a moment."
+          : error instanceof Error
+            ? error.message
+            : "Question could not be answered"
+      );
+    } finally {
+      setAskSending(false);
+    }
+  }
+
   async function submitPrediction(bucket: PredictionBucket) {
     const token = window.localStorage.getItem("krikbuzz_token");
     if (!token || !nextTarget) return;
@@ -514,7 +570,21 @@ export default function App() {
                             ? "Nb"
                             : ball.totalRuns}
                     </span>
-                    {ball.commentary}
+                    {ball.commentary}{" "}
+                    <span
+                      className={`ml-1 rounded-full border px-2 py-0.5 text-xs ${
+                        ball.commentarySource === "ai"
+                          ? "border-emerald2 text-emerald2"
+                          : "border-ivory/40 text-ivory/60"
+                      }`}
+                      title={
+                        ball.commentarySource === "ai"
+                          ? "AI commentary, validated against the ball facts"
+                          : "Instant template commentary; an AI line may replace it"
+                      }
+                    >
+                      {ball.commentarySource === "ai" ? "AI" : "Template"}
+                    </span>
                   </li>
                 ))}
               {recentBalls.length === 0 && (
@@ -678,6 +748,75 @@ export default function App() {
           )}
         </div>
 
+
+        <div className="mt-10 rounded-2xl bg-surface p-6">
+          <h2 className="text-sm font-semibold uppercase tracking-widest text-emerald2">
+            Ask the Match
+          </h2>
+          <p className="mt-3 text-ivory/80">
+            Ask about the score, target, top scorer, best bowler, last
+            over, partnership, recent wickets or the leaderboard.
+            Answers come from the match data, never from AI guessing.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {[
+              "What is the score?",
+              "Who is the top scorer?",
+              "What happened in the last over?",
+              "Who is leading the leaderboard?"
+            ].map((example) => (
+              <button
+                key={example}
+                type="button"
+                className="rounded-full border border-ivory/40 px-3 py-1 text-sm text-ivory/80"
+                onClick={() => void submitAsk(example)}
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+          <form
+            className="mt-4 grid gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAsk();
+            }}
+          >
+            <label className="grid gap-1 text-sm">
+              Your question
+              <input
+                className="rounded bg-pitch px-3 py-2 text-ivory"
+                value={askQuestion}
+                onChange={(e) => setAskQuestion(e.target.value)}
+                maxLength={300}
+                placeholder="e.g. How many runs are needed to win?"
+                aria-label="Ask the Match question"
+              />
+            </label>
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={askSending || askQuestion.trim().length === 0}
+                className="rounded-full bg-emerald2 px-5 py-2 font-semibold text-pitch disabled:opacity-50"
+              >
+                {askSending ? "Thinking…" : "Ask"}
+              </button>
+              <span className="text-sm text-ivory/60">
+                {askQuestion.length}/300 · no login needed
+              </span>
+            </div>
+            {askError && (
+              <p className="text-wicket" role="alert">
+                {askError}
+              </p>
+            )}
+            {askAnswer && !askError && (
+              <p className="mt-2 text-ivory/90" role="status">
+                {askAnswer}
+              </p>
+            )}
+          </form>
+        </div>
 
         <div className="mt-10 rounded-2xl bg-surface p-6">
           <h2 className="text-sm font-semibold uppercase tracking-widest text-emerald2">

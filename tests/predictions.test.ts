@@ -36,7 +36,10 @@ const env: Env = {
   CLIENT_ORIGIN: "http://localhost:5173",
   ALLOW_SIMULATOR_PAUSE: false,
   SIMULATOR_INTERVAL_MS: 2500,
-  SIMULATOR_ENABLED: false
+  SIMULATOR_ENABLED: false,
+  COMMENTARY_BATCH_SIZE: 72,
+  COMMENTARY_MAX_WAIT_MS: 180000,
+  COMMENTARY_POLL_MS: 5000
 };
 
 const runs = (n: 0 | 1 | 2 | 3 | 4 | 6): DeliveryOutcome => ({

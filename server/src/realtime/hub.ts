@@ -52,6 +52,16 @@ export interface RealtimeHub {
    * match room. Blocked messages never reach this function.
    */
   broadcastChat(message: ChatMessage): void;
+  /**
+   * Broadcast a validated AI commentary line replacing a ball's
+   * template line (Phase 6). Carries seq so clients update in place.
+   */
+  broadcastCommentary(update: {
+    matchId: string;
+    seq: number;
+    commentary: string;
+    source: "ai";
+  }): void;
   /** Connected clients, optionally for one match. */
   clientCount(matchId?: string): number;
   /** Stop heartbeat, terminate clients, close the WS server. */
@@ -202,6 +212,18 @@ export function createRealtimeHub(deps: {
     );
   }
 
+  function broadcastCommentary(update: {
+    matchId: string;
+    seq: number;
+    commentary: string;
+    source: "ai";
+  }) {
+    broadcastToRoom(
+      update.matchId,
+      JSON.stringify({ type: "commentary", ...update })
+    );
+  }
+
   async function replay(client: ClientState, since: number) {
     let cursor = since;
     // Page through history so a client that was away for hours still
@@ -324,6 +346,7 @@ export function createRealtimeHub(deps: {
     broadcastBall,
     broadcastLeaderboard,
     broadcastChat,
+    broadcastCommentary,
 
     clientCount(matchId) {
       if (matchId) return rooms.get(matchId)?.size ?? 0;

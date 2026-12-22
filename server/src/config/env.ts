@@ -22,6 +22,15 @@ const envSchema = z.object({
   // with 503 instead of being silently approved. Server-only secret.
   LLM_PROVIDER: z.string().optional(),
   LLM_MODEL: z.string().optional(),
+  // Phase 6 AI commentary batching. One ball every 2.5s is 34,560
+  // balls/day; batch 72 = ~480 LLM calls/day with up to ~3 minutes
+  // delay. Lower the batch (and max wait) for a faster demo at the
+  // cost of more quota. COMMENTARY_MODEL overrides LLM_MODEL for
+  // commentary only.
+  COMMENTARY_BATCH_SIZE: z.coerce.number().int().min(1).max(500).default(72),
+  COMMENTARY_MAX_WAIT_MS: z.coerce.number().int().min(1000).default(180000),
+  COMMENTARY_POLL_MS: z.coerce.number().int().min(250).default(5000),
+  COMMENTARY_MODEL: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
   SIMULATOR_ENABLED: z
     .enum(["true", "false"])

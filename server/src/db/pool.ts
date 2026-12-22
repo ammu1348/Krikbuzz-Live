@@ -56,6 +56,27 @@ export function attachPoolErrorHandler(
   });
 }
 
+/**
+ * A checked-out client can also emit 'error' when the hosted
+ * database drops its socket mid-query (observed live 2026-12-22:
+ * ECONNRESET on a Client instance crashed the server even with the
+ * pool handler above, because that handler only covers idle
+ * clients). The in-flight query promise still rejects for the
+ * caller to handle; this listener only stops Node treating the
+ * event as unhandled and killing the process.
+ */
+export function attachClientErrorHandler(
+  clientLike: { on: (event: "error", handler: (err: Error) => void) => unknown },
+  log: (message: string) => void = console.error
+): void {
+  clientLike.on("error", (err) => {
+    log(
+      `Database client connection error (query will fail, ` +
+        `server stays up): ${err.message}`
+    );
+  });
+}
+
 export function createPool(databaseUrl: string, nodeEnv = "development"): DbPool {
   const pool = new pg.Pool({
     connectionString: databaseUrl,
@@ -68,6 +89,7 @@ export function createPool(databaseUrl: string, nodeEnv = "development"): DbPool
     connectionTimeoutMillis: 10_000
   });
   attachPoolErrorHandler(pool);
+  pool.on("connect", (client) => attachClientErrorHandler(client));
 
   const wrapQuery =
     (runner: { query: (text: string, params?: any[]) => Promise<any> }): QueryFn =>

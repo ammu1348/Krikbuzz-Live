@@ -8,6 +8,7 @@ import type { UserRepository } from "./db/repositories/users.js";
 import type { MatchRepository } from "./db/repositories/matches.js";
 import type { PredictionRepository } from "./predictions/predictions.js";
 import type { ChatService } from "./chat/chat.js";
+import type { AskService } from "./ai/ask.js";
 import type { ChatMessage } from "../../shared/types.js";
 import type { PublishBall, SimulatorService } from "./simulator/tick.js";
 import { createMatchesRouter } from "./routes/matches.js";
@@ -23,6 +24,9 @@ export function createApp(deps: {
   simulator?: SimulatorService;
   predictions?: PredictionRepository;
   chat?: ChatService;
+  ask?: AskService;
+  /** Ask rate limit override (tests); default 20/min per IP. */
+  askRateLimit?: { windowMs: number; max: number };
   /** Broadcast an approved, persisted chat message (Phase 5). */
   onChat?: (message: ChatMessage) => void;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
@@ -60,6 +64,8 @@ export function createApp(deps: {
         jwtSecret: deps.env.JWT_SECRET,
         predictions: deps.predictions,
         chat: deps.chat,
+        ask: deps.ask,
+        askRateLimit: deps.askRateLimit,
         onChat: deps.onChat,
         onBall: deps.onBall
       })

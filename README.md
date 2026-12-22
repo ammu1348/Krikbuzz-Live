@@ -7,13 +7,12 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phases 1-4 verified on the participant's laptop and pushed
+> Status: Phases 1-5 verified on the participant's laptop and pushed
 > (live match simulator, deterministic scorecard, native WebSocket
 > broadcast with reconnect replay, predictions with a live
-> leaderboard). Phase 5 fan chat with AI moderation is built and
-> tested in the development environment, pending laptop verification.
-> AI commentary and Ask the Match arrive in Phase 6 and are not built
-> yet.
+> leaderboard, fan chat with AI moderation). Phase 6 AI commentary
+> and Ask the Match are built and tested in the development
+> environment, pending laptop verification.
 
 ## Stack
 
@@ -43,10 +42,15 @@ environment variables only.
 ## Environment variables
 
 See `.env.example`. Required: `DATABASE_URL`, `JWT_SECRET` (32+ characters).
-For live fan chat, set `LLM_API_KEY` (a Gemini key; `LLM_PROVIDER=gemini`,
-`LLM_MODEL` defaults to `gemini-3.5-flash-lite`). The key is server-only.
-Without it the server still boots, but chat sends return 503 by design
-(fail closed — messages are never approved without moderation).
+For live fan chat, AI commentary and Ask, set `LLM_API_KEY` (a Gemini
+key; `LLM_PROVIDER=gemini`, `LLM_MODEL` defaults to
+`gemini-3.5-flash-lite`). The key is server-only. Without it the
+server still boots, but chat sends return 503 by design (fail closed
+— messages are never approved without moderation), commentary stays
+on the labelled template lines, and Ask uses its keyword router.
+Commentary batching: `COMMENTARY_BATCH_SIZE` (default 72) and
+`COMMENTARY_MAX_WAIT_MS` (default 180000); optional
+`COMMENTARY_MODEL` overrides `LLM_MODEL` for commentary only.
 `ALLOW_SIMULATOR_PAUSE` defaults to `false` so admin controls can never
 accidentally stop the always-live demo during evaluation.
 
@@ -68,10 +72,12 @@ accidentally stop the always-live demo during evaluation.
 | `GET /api/matches/:id/leaderboard` | public | top 100, points desc, correct count desc, user id asc |
 | `POST /api/matches/:id/chat` | any logged-in user | `{text}` 1-500 chars; 201 with the approved message; 422 if blocked by moderation, 429 over 5 messages/10s per user, 503 if moderation is unavailable (fail closed, message not sent) |
 | `GET /api/matches/:id/chat` | public | last 100 approved messages, oldest first (`?limit=1..100`) |
+| `POST /api/matches/:id/ask` | public | `{question}` 1-300 chars -> `{answer}`; guest allowed, 20/min per IP (429); LLM classifies intent only, numbers come from the database; unsupported questions get an honest refusal |
 | `WS /ws?matchId=demo&since=seq` | public | `connected`, replayed balls `{"type":"ball","seq":...}` ascending, `replay_complete`, then live balls |
 
-Phase 6 adds ask without changing these contracts. Approved chat
-messages are also broadcast on the WebSocket as `{"type":"chat",...}`.
+Approved chat messages are also broadcast on the WebSocket as
+`{"type":"chat",...}`, and AI commentary replacements as
+`{"type":"commentary","seq":...,"commentary":"...","source":"ai"}`.
 
 ## Real-time feed (Phase 3)
 
@@ -159,10 +165,56 @@ instance); a shared store is the multi-instance scaling path. The
 word list is deliberately modest — subtler abuse is the LLM step's
 job, and free LLM quota bounds how much chat can be moderated.
 
-Database resilience: the pg pool logs idle-client errors instead of
+Database resilience: the pg pool logs idle-client and checked-out-client errors instead of
 crashing the process when the hosted database drops a pooled
 connection (the pool replaces the dead client on the next query);
 TCP keep-alive is on and connecting is bounded to 10s.
+
+## AI commentary + Ask the Match (Phase 6)
+
+Commentary: every delivery gets an immediate deterministic template
+line (`commentary_source = 'template'`, labelled "Template" in the
+UI) plus a pending `commentary_jobs` row, in the tick transaction —
+the live feed never waits for an LLM, watched or unwatched. An async
+worker then generates AI lines in batches. Quota honesty: one ball
+every 2.5s is 34,560 balls/day, so one LLM call per ball is
+impossible on a free tier. The default batch is 72 balls or 3
+minutes (`COMMENTARY_BATCH_SIZE` / `COMMENTARY_MAX_WAIT_MS`), about
+480 calls/day with up to ~3 minutes delay before a line upgrades
+from Template to AI. For a faster demo lower both (e.g. batch 6,
+wait 15000 = a call every ~15s) at the cost of more quota; chat
+moderation and Ask share the same provider quota. Jobs are claimed
+atomically (`FOR UPDATE SKIP LOCKED` on PostgreSQL), stale
+`processing` jobs from a crashed worker are reclaimed, and the
+worker catches every error — it can never crash the match.
+
+Grounding: the model receives only facts from the persisted ball row
+(batter, bowler, outcome, runs, score, wickets, overs) and must
+return a structured JSON array. A line is rejected — template kept,
+job retried with backoff, finally marked `failed` with the reason —
+if it is the wrong length, contains a number that is not in that
+ball's facts, or names a known player who was not part of the
+delivery. Nothing is silently skipped: a job ends deleted (AI line
+applied and broadcast as `{"type":"commentary",...}`), pending
+(retry scheduled), or failed with `last_error` recorded. Without
+`LLM_API_KEY` jobs stay pending and labelled template lines keep
+serving. The UI badge always shows AI or Template per ball.
+
+Ask the Match: `POST /api/matches/:id/ask {question}` -> `{answer}`,
+guest-accessible, 20 questions/minute per IP. The LLM only
+classifies the question into an allowlisted intent (current score,
+target/required run rate, top scorer, best bowler, last over,
+partnership, leaderboard, recent wickets) with small validated
+params; it never sees the score and never writes SQL or numbers.
+The answer is built deterministically from the database (scorecard
+derived from persisted balls, leaderboard query, parameterized SQL
+for the last over). Prompt-injection / secret-extraction attempts
+are refused deterministically before any model call, and the
+question is sent as JSON data, never as instructions. If the LLM is
+unavailable (no key, quota, malformed output) a deterministic
+keyword router classifies instead, so Ask still answers grounded
+questions; unsupported questions get an honest refusal listing what
+Ask can answer.
 
 ## Tests
 
@@ -206,7 +258,16 @@ expiry, blocked attempts count, 503 attempts refunded, validation
 failures free), WebSocket broadcast of approved messages only, and
 Gemini moderator tests with a mock fetch (structured verdict, key in
 header not URL, prompt-injection text stays JSON data, malformed/
-HTTP-error/timeout verdicts unavailable). Phase 2 adds pure cricket-engine tests
+HTTP-error/timeout verdicts unavailable). Phase 6 adds AI tests
+with mock LLM/fetch: batch flush logic, grounded validation
+(invented numbers, wrong player, length), worker apply/broadcast/
+idempotence, rejected-line retry then success, malformed-batch
+backoff to failed with template kept, no-key jobs pending, stale
+processing reclaim, Gemini request shape (key in header, facts as
+JSON data), Ask intent answers with database numbers for every
+intent, unsupported/injection refusal with no LLM call, LLM
+classification with malformed-output keyword fallback, validation
+400, unknown match 404, and per-IP rate limit 429. Phase 2 adds pure cricket-engine tests
 (strike rotation, wides/no-balls, bowler rotation limits, all-out,
 target/chase, tie, new game cycle) and API tests for matches, balls
 replay across sequence gaps, scorecard shape and simulate auth
@@ -230,7 +291,8 @@ the participant can explain the submitted code in the technical walkthrough.
   overs in a row. The team batting first alternates each game cycle.
 - Every ball gets an immediate template commentary line
   (`commentary_source = 'template'`) that only restates ball facts, plus a
-  pending `commentary_jobs` row for later AI replacement.
+  pending `commentary_jobs` row; the Phase 6 worker replaces it with a
+  validated AI line in batches (see above).
 - `SIMULATOR_ENABLED=false` exists only for tests/local debugging; the
   live demo always runs. There is no pause endpoint.
 
@@ -243,3 +305,8 @@ the participant can explain the submitted code in the technical walkthrough.
 - Chat moderation needs `LLM_API_KEY`; without it (or when the LLM is
   down/over quota) chat sends fail closed with 503. The chat rate
   limiter is single-process memory.
+- AI commentary delay is the batching trade-off above (~3 minutes at
+  defaults); on free quota, moderation/Ask/commentary compete for the
+  same daily calls, and exhausted quota leaves labelled template
+  lines in place rather than blocking the match. Ask without an LLM
+  uses the narrower keyword router.
