@@ -3,7 +3,7 @@ import request from "supertest";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createApp } from "../server/src/app";
+import { createApp, resolveClientDist } from "../server/src/app";
 import { loadEnv, type Env } from "../server/src/config/env";
 import { normalizeDatabaseUrl } from "../server/src/db/pool";
 import type { UserRepository } from "../server/src/db/repositories/users";
@@ -136,5 +136,23 @@ describe("database URL sslmode normalisation", () => {
     expect(normalizeDatabaseUrl("postgres://u:p@localhost/db")).toContain(
       "localhost"
     );
+  });
+});
+
+describe("resolveClientDist (first Render deploy regression)", () => {
+  it("finds the Vite output at <root>/dist", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "krikbuzz-root-"));
+    await mkdir(path.join(root, "dist"));
+    await writeFile(path.join(root, "dist", "index.html"), "<div></div>");
+    expect(resolveClientDist(root)).toBe(path.join(root, "dist"));
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("falls back to client/dist when root dist has no index.html", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "krikbuzz-root-"));
+    await mkdir(path.join(root, "client", "dist"), { recursive: true });
+    await writeFile(path.join(root, "client", "dist", "index.html"), "<div></div>");
+    expect(resolveClientDist(root)).toBe(path.join(root, "client", "dist"));
+    await rm(root, { recursive: true, force: true });
   });
 });

@@ -18,6 +18,21 @@ import { createAuthRouter } from "./routes/auth.js";
 import { createAdminRouter } from "./routes/admin.js";
 import { errorHandler } from "./middleware/error.js";
 
+/**
+ * Where the built frontend lives. Vite writes to <root>/dist
+ * (outDir "dist" with the config at the project root), so that is
+ * checked first; client/dist is kept as a fallback. Getting this
+ * wrong serves "Not Found" at / while the API still works — that
+ * exact bug shipped in the first Render deploy (2026-12-22).
+ */
+export function resolveClientDist(cwd: string = process.cwd()): string {
+  const candidates = [
+    path.resolve(cwd, "dist"),
+    path.resolve(cwd, "client/dist")
+  ];
+  return candidates.find((dir) => existsSync(path.join(dir, "index.html"))) ?? candidates[0];
+}
+
 export function createApp(deps: {
   env: Env;
   users: UserRepository;
@@ -110,8 +125,7 @@ export function createApp(deps: {
   // In production one Node service serves the built React app too.
   // Resolved from the project root (the working directory in production),
   // so it works both under tsx in development and compiled in production.
-  const clientDist =
-    deps.clientDist ?? path.resolve(process.cwd(), "client/dist");
+  const clientDist = deps.clientDist ?? resolveClientDist();
   if (existsSync(clientDist)) {
     app.use(
       express.static(clientDist, {
