@@ -19,7 +19,7 @@
 | 1 | Repository ready and public | Pending — final verification |
 | 2 | Live deployment up | Complete (evidence below) |
 | 3 | README + ARCHITECTURE present and honest | Complete for presence; final content pass pending |
-| 4 | Genuine screenshots in README | Pending — none yet |
+| 4 | Genuine screenshots in README | Complete — 5 live captures added 22 Dec 2026; verify rendering after push |
 | 5 | Full test suite | Complete (laptop evidence below); rerun after any code change |
 | 6 | Typecheck | Complete — clean on laptop, 22 Dec 2026 |
 | 7 | Production build | Complete — passed on laptop, 22 Dec 2026 |
@@ -72,8 +72,8 @@
   scaling notes. `DEPLOYMENT.md` documents free-tier limits and
   hosting options.
 - Pending final pass (Ammu, after items 4 and 15):
-  1. Replace the "screenshots pending" note once real screenshots
-     are added (item 4).
+  1. Screenshots added (item 4); confirm they render on GitHub
+     after the push.
   2. Load-test wording updated with the 22 Dec 2026 rerun under
      the new max < 1000 ms criterion (item 9): max 324 ms.
   3. Update hosting wording after the 31 Jan 2027 decision (item 15).
@@ -81,26 +81,16 @@
      delete or date any number that cannot be proven.
 - Done when: no stale or unproven claim remains in either file.
 
-## 4. Genuine screenshots — Pending (none yet)
+## 4. Genuine screenshots — Complete (verify rendering after push)
 
-- Evidence: none. No screenshots have been added yet; the README
-  says so honestly. Do not use mockups, old local screenshots, or
-  another project's images.
-- Who: Ammu, from the live site.
-- How:
-  1. Wake the live site first, log in as a fan.
-  2. Capture from https://krikbuzz-live-30t5.onrender.com only:
-     Home with live score, Live Match with AI + Template labels and
-     scorecard, prediction panel, Leaderboard, chat + Ask, Admin
-     metrics (no secrets visible), and one mobile-width view.
-  3. Check every image: real current data, simulated label visible
-     where relevant, no password/email/API key/browser bookmarks bar
-     secrets.
-  4. Add the images to the repo and reference them from `README.md`;
-     remove the "not yet added" note only after they render on the
-     public repo page.
-- Done when: screenshots render in the public README and each one is
-  a genuine capture of the live site.
+- Evidence: five genuine dark-theme captures from the live site,
+  taken by Ammu on 22 Dec 2026 and added under
+  `docs/screenshots/` (home, live-match, leaderboard, auth,
+  admin), referenced from the README Screenshots section. No
+  mockups, no secrets, no email/password visible; scores/counts
+  are the real values at capture time.
+- Remaining check: after pushing, open the public README and
+  confirm all five images render.
 
 ## 5. Full test suite — Complete (laptop evidence)
 
@@ -327,5 +317,5 @@
 | 2026-12-22 | Full test suite | 170/170 passed, 17 test files (laptop) |
 | 2026-12-22 | Typecheck | Clean (laptop) |
 | 2026-12-22 | Production build | Passed, 1597 modules, 6.93s (laptop) |
-|  | Screenshots | Pending — none yet |
+| 2026-12-22 | Screenshots | 5 genuine live captures added to README (home, live match, leaderboard, auth, admin) |
 |  | Hosting decision to 31 Jan 2027 | Pending |

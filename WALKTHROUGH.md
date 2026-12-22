@@ -703,8 +703,7 @@ laptop before pushing, and I can explain the code and the trade-offs
 — that is what this walkthrough is for.
 
 **Q49. What would you improve next with more time?**
-In order: add genuine screenshots, settle hosting until
-31 Jan 2027, then scaling
+In order: settle hosting until 31 Jan 2027, then scaling
 work (Redis fan-out) and smaller commentary batches if quota allows.
 
 **Q50. What is the weakest part of the project?**
@@ -832,8 +831,8 @@ yourself starting one, stop and use the honest version.
   latency includes clock skew and one run is not a guarantee.
 - ❌ "AI coverage is 95%." (without a date) → ✅ "95% on the Admin
   page on 2026-12-22; today's number is on screen."
-- ❌ "Screenshots are in the README." → ✅ Screenshots are pending;
-  none added yet.
+- ❌ "Screenshots show today's score." → ✅ Genuine live captures
+  from 22 Dec 2026; scores move as the simulator runs.
 - ❌ "Real teams / real match data / external API." → ✅ Fictional
   teams, own simulator, labelled simulated.
 - ❌ "PWA / push notifications / offline mode." → ✅ Not built.

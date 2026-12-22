@@ -75,14 +75,21 @@ replayed 6494, 6495). See "Tests" below.
 
 ## Screenshots
 
-**Pending — no screenshots are in this repo yet.** Genuine
-screenshots still need to be captured by Ammu from the live site
-(https://krikbuzz-live-30t5.onrender.com) and added here. Until
-then this section stays empty on purpose: no mockups, sample-data
-images or AI-generated artwork are presented as screenshots or as
-evidence of the running app. (The stadium backdrop artwork inside
-the app itself is labelled as AI-generated artwork in the Phase 7
-section below — it is decoration, not a screenshot.)
+Genuine captures from the live site
+(https://krikbuzz-live-30t5.onrender.com), taken by Ammu on
+22 Dec 2026 (dark theme). Scores and counts are the real values at
+capture time and move as the simulator runs. No mockups or
+sample-data images are presented as screenshots. (The stadium
+backdrop artwork inside the app itself is AI-generated decoration,
+labelled as such in the Phase 7 section below.)
+
+| Home | Live Match |
+|---|---|
+| ![Home — Every ball. Live.](docs/screenshots/home.jpg) | ![Live Match — commentary, at the crease, predict](docs/screenshots/live-match.jpg) |
+| **Leaderboard** | **Admin** |
+| ![Prediction leaderboard](docs/screenshots/leaderboard.jpg) | ![Admin — simulator and system health, AI coverage](docs/screenshots/admin.jpg) |
+| **Sign up / log in** | |
+| ![Create your account](docs/screenshots/auth.jpg) | |
 
 ## Stack
 
@@ -545,9 +552,9 @@ walkthrough.
 ## Limitations
 
 - Phase 9 (bonus) is not done; Phase 10 (documentation,
-  walkthrough preparation, submission) is in progress. Screenshots
-  are pending genuine captures from the live site by Ammu — none
-  are in the repo yet. The load benchmark passed under the new
+  walkthrough preparation, submission) is in progress. Genuine
+  live-site screenshots (dark theme, 22 Dec 2026) are in the
+  Screenshots section above. The load benchmark passed under the new
   max-latency criterion on 22 Dec 2026 (see "Tests"); latency
   values include client/server clock skew.
 - Free hosting tiers sleep when idle and cap monthly compute, so
