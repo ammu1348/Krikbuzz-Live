@@ -7,15 +7,22 @@
  *   BASE_URL=https://krikbuzz-live.onrender.com npm run load:test
  *
  * Connects N WebSocket clients at the current seq, waits for K live
- * balls on every client, and reports delivery latency
- * (client receive time minus the ball's stored createdAt; clocks are
- * the server's vs yours, so treat small values as approximate),
- * missed / duplicate / out-of-order counts, then verifies reconnect
- * replay: one client disconnects, misses balls, reconnects with
+ * balls on every client, and reports delivery latency as p50 / p95 /
+ * max plus the count of deliveries at or over 1000ms, missed /
+ * duplicate / out-of-order counts, then verifies reconnect replay:
+ * one client disconnects, misses balls, reconnects with
  * since=lastSeq and must receive exactly the missed seqs in order.
  *
- * PASS = every client got every ball, no dupes/disorder, p95 < 1000ms,
- * replay exact. No auth, no writes, no simulate calls.
+ * Clock-skew limitation: latency is client receive time minus the
+ * ball's stored createdAt, i.e. your clock vs the server's. Skew
+ * between the two inflates or deflates every value (a client clock
+ * behind the server can even produce negative latencies), so the
+ * numbers are approximate. Run from a machine with an NTP-synced
+ * clock and treat a result near the 1000ms threshold with care.
+ *
+ * PASS = every client got every ball, zero missed / duplicates /
+ * disordered, MAX latency < 1000ms (not p95 — one slow delivery
+ * fails), replay exact. No auth, no writes, no simulate calls.
  */
 import WebSocket from "ws";
 
@@ -72,8 +79,11 @@ for (const c of clients) {
 }
 const lat = clients.flatMap((c) => c.latencies.slice(0, BALLS)).sort((a, b) => a - b);
 const pct = (p) => lat[Math.min(lat.length - 1, Math.floor((p / 100) * lat.length))];
+const maxLatency = lat[lat.length - 1];
+const atOrOver1000 = lat.filter((ms) => ms >= 1000).length;
 console.log(`deliveries=${lat.length} expected=${CLIENTS * BALLS} missed=${missed} duplicates=${duplicates} disorderedClients=${disordered}`);
-console.log(`latency ms: p50=${pct(50)} p95=${pct(95)} max=${lat[lat.length - 1]} (receive minus stored createdAt; clock skew possible)`);
+console.log(`latency ms: p50=${pct(50)} p95=${pct(95)} max=${maxLatency} atOrOver1000=${atOrOver1000} (pass requires max < 1000)`);
+console.log("note: latency = client receive time minus server stored createdAt; client/server clock skew can inflate or deflate it (even negative), so values are approximate — use an NTP-synced client clock");
 
 // Reconnect replay: drop client 0, let 2 more balls pass on client 1,
 // reconnect since=its last seq, expect exactly the missed seqs.
@@ -91,6 +101,6 @@ console.log(`reconnect replay: missed=${missedSeqs.join(",")} replayed=${replaye
 
 for (const c of clients) c.ws.close();
 back.ws.close();
-const pass = missed === 0 && duplicates === 0 && disordered === 0 && pct(95) < 1000 && replayOk;
+const pass = missed === 0 && duplicates === 0 && disordered === 0 && maxLatency < 1000 && replayOk;
 console.log(pass ? "LOAD TEST PASS" : "LOAD TEST FAIL");
 process.exit(pass ? 0 : 1);

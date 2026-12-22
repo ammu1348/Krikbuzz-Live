@@ -7,32 +7,94 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phases 1-8 verified and pushed (live match simulator,
-> deterministic scorecard, native WebSocket broadcast with reconnect
-> replay, predictions with a live leaderboard, fan chat with AI
-> moderation, grounded AI commentary and Ask the Match, premium
-> five-page UI with admin metrics, production deployment on Render
-> with deployed smoke and 50-client load verification).
+> **Live demo: https://krikbuzz-live-30t5.onrender.com**
+>
+> **GitHub: https://github.com/ammu1348/Krikbuzz-Live**
+>
+> Status: **Phases 0–8 complete and pushed** (plan/contract, auth,
+> live match simulator with deterministic scorecard, native
+> WebSocket broadcast with reconnect replay, predictions with a
+> live leaderboard, fan chat with AI moderation, grounded AI
+> commentary and Ask the Match, premium five-page UI with admin
+> metrics, production deployment on Render). **Phase 9 (bonus) is
+> not done** and is not claimed. **Phase 10 (documentation,
+> walkthrough preparation and submission) is in progress** — this
+> README is part of it, so do not read it as a finished-submission
+> claim.
 
 ## Live demo
 
-**https://krikbuzz-live-30t5.onrender.com**
+**Live: https://krikbuzz-live-30t5.onrender.com**
+**Source: https://github.com/ammu1348/Krikbuzz-Live**
 
 The demo is a simulated match with fictional teams — no real match
-data. Deployed verification on 22 Dec 2026: smoke test 12/12 checks
-passed against the live URL; the 50-client load test delivered
-250/250 balls with 0 missed, 0 duplicates and exact reconnect
-replay (p95 latency 860 ms including client/server clock skew).
-Note: the free Render instance sleeps after inactivity, so the
-first visit after a quiet period can take about a minute to wake.
+data. Note: the free Render instance sleeps after inactivity, so
+the first visit after a quiet period can take about a minute to
+wake (see `DEPLOYMENT.md` for the hosting-readiness risks,
+including keeping the link available until 31 Jan 2027).
+
+### Verification — local vs deployed (kept separate on purpose)
+
+Local results prove the code on the participant's laptop; deployed
+results prove the live URL. They are different evidence and are
+never merged into one number.
+
+| Where | What was run | Result |
+|---|---|---|
+| Local (participant's laptop) | `npm test` (Vitest, 17 files; DB tests on in-memory Postgres, AI tests with a mock LLM) | **170/170 tests passed** (22 Dec 2026), plus clean typecheck and production build |
+| Deployed (live Render URL, 22 Dec 2026) | `npm run smoke -- https://krikbuzz-live-30t5.onrender.com` | **12/12 checks passed** |
+| Deployed (live Render URL, 22 Dec 2026) | `npm run load:test -- https://krikbuzz-live-30t5.onrender.com` (50 WebSocket clients × 5 balls) | **250/250 deliveries, missed 0, duplicates 0, disordered 0, reconnect replay exact**; latency p50 **-186 ms**, p95 **322 ms**, max **324 ms**, atOrOver1000 **0** — **LOAD TEST PASS under the max < 1000 ms criterion** |
+| Deployed (live Admin page, 22 Dec 2026) | Admin metrics read in the browser | AI commentary coverage **95%** at that moment (a point-in-time count, not a guarantee — it moves as new template lines arrive and batches apply) |
+
+Latency honesty: load-test latency is client receive time minus
+the ball's stored `createdAt`, so it includes client/server clock
+skew — that is why p50 is negative (-186 ms). Treat the absolute
+values as approximate; the delivery counts (missed / duplicates /
+disorder / replay) do not depend on the clocks.
+
+Benchmark criterion: the pass criterion is **maximum latency
+< 1000 ms, with the count of deliveries at or over 1 s reported**
+(previously p95 < 1000 ms). The deployed rerun on 22 Dec 2026
+under this criterion passed: 250/250 deliveries, missed 0,
+duplicates 0, disordered 0, p50 -186 ms, p95 322 ms, max 324 ms,
+atOrOver1000 0, reconnect replay exact (missed 6494, 6495;
+replayed 6494, 6495). See "Tests" below.
+
+## What it does (mapped to the brief)
+
+| Requirement | How Krikbuzz Live meets it |
+|---|---|
+| Auth + roles | JWT Bearer + bcrypt, fan signup, server-enforced admin role |
+| Live simulated feed | Deterministic simulator, one ball every 2.5s, looping games, persisted before broadcast |
+| Realtime + replay | Native WebSocket rooms, monotonic `seq`, `since=` replay, gap recovery, heartbeat, backoff |
+| Predictions + leaderboard | Immediate-over buckets, first-delivery lock in a DB transaction, 10/3/0 settlement, live leaderboard |
+| Fan chat | Authenticated, persistent, 5 msgs/10s, word-list + LLM moderation, fail-closed |
+| AI commentary + Ask | Grounded, validated, labelled AI/Template lines; Ask classifies intent only, numbers from the DB |
+| Admin | Real metrics only (balls, games, connected fans, AI coverage, job counts); simulate-one-ball, no pause |
+| Engineering | 170 automated tests (170/170 on the participant's laptop), SQL migrations, smoke + 50-client load scripts, deployed on Render + Neon |
+
+## Screenshots
+
+**Pending — no screenshots are in this repo yet.** Genuine
+screenshots still need to be captured by Ammu from the live site
+(https://krikbuzz-live-30t5.onrender.com) and added here. Until
+then this section stays empty on purpose: no mockups, sample-data
+images or AI-generated artwork are presented as screenshots or as
+evidence of the running app. (The stadium backdrop artwork inside
+the app itself is labelled as AI-generated artwork in the Phase 7
+section below — it is decoration, not a screenshot.)
 
 ## Stack
 
-- Frontend: React, Vite, TypeScript, Tailwind CSS, Lucide icons
-- Backend: Node.js, Express, TypeScript, native WebSockets (`ws`), Zod
-- Auth: JWT (Bearer), bcrypt password hashing
-- Database: PostgreSQL (Neon in production), SQL migrations, transactions
-- AI: Gemini or Groq, configurable through environment variables
+- Frontend: React 19, Vite 6, TypeScript 5, Tailwind CSS 3, Lucide icons
+- Backend: Node.js 20+ (`engines` in `package.json`), Express 4,
+  TypeScript, native WebSockets (`ws` 8), Zod 4 validation, Helmet/CORS
+- Auth: JWT (Bearer, `jsonwebtoken`), bcrypt password hashing (`bcryptjs`)
+- Database: PostgreSQL via `pg` (Neon in production), SQL migrations, transactions
+- Tests: Vitest 5 + Supertest; DB tests on in-memory Postgres (`pg-mem`)
+- AI: Gemini (`gemini-3.5-flash-lite` by default), configured through
+  environment variables; other providers are not implemented — an
+  unsupported `LLM_PROVIDER` fails closed / falls back as documented below
 - Deployment: one Node service serving REST API, WebSockets and the built frontend
 
 ## Setup
@@ -48,23 +110,40 @@ npm run dev:server     # terminal 1: API on http://localhost:4000
 npm run dev:client     # terminal 2: UI on http://localhost:5173
 ```
 
+Production (what Render runs — see `render.yaml` / `DEPLOYMENT.md`):
+
+```bash
+npm ci --include=dev && npm run build   # server tsc + Vite client build
+npm start                               # one Node service: API + WS + built frontend
+```
+
 Never commit `.env`. Real passwords, API keys and database URLs stay in
-environment variables only.
+environment variables only; no secret value appears in this repo.
 
 ## Environment variables
 
-See `.env.example`. Required: `DATABASE_URL`, `JWT_SECRET` (32+ characters).
-For live fan chat, AI commentary and Ask, set `LLM_API_KEY` (a Gemini
-key; `LLM_PROVIDER=gemini`, `LLM_MODEL` defaults to
-`gemini-3.5-flash-lite`). The key is server-only. Without it the
-server still boots, but chat sends return 503 by design (fail closed
-— messages are never approved without moderation), commentary stays
-on the labelled template lines, and Ask uses its keyword router.
-Commentary batching: `COMMENTARY_BATCH_SIZE` (default 72) and
-`COMMENTARY_MAX_WAIT_MS` (default 180000); optional
-`COMMENTARY_MODEL` overrides `LLM_MODEL` for commentary only.
-`ALLOW_SIMULATOR_PAUSE` defaults to `false` so admin controls can never
-accidentally stop the always-live demo during evaluation.
+Authoritative list: `.env.example` (local) and `render.yaml`
+(production). Every variable in `.env.example` is documented here:
+
+| Variable | Required? | Notes |
+|---|---|---|
+| `PORT` | no (default 4000 locally) | On Render, Render provides it — do not set it there |
+| `NODE_ENV` | no | `development` locally, `production` on Render |
+| `DATABASE_URL` | **yes** | PostgreSQL/Neon connection string; secret, never share |
+| `JWT_SECRET` | **yes** | 32+ random characters; secret, never reuse a password |
+| `JWT_EXPIRES_IN` | no (default `7d`) | Token lifetime |
+| `CLIENT_ORIGIN` | local dev only | Local Vite origin (`http://localhost:5173`); leave unset on Render (same-origin production, no CORS needed) |
+| `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | optional | Admin seed (`npm run seed:admin` locally; on Render the same vars seed idempotently on boot). Password is a secret |
+| `LLM_PROVIDER` | for AI features | `gemini` (other providers are not implemented) |
+| `LLM_MODEL` | no | Defaults to `gemini-3.5-flash-lite` if empty |
+| `LLM_API_KEY` | for live AI features | Server-only Gemini key; secret. Without it: chat sends fail closed with 503, commentary stays on labelled template lines, Ask uses its keyword router (see "AI failure fallback" in `DEPLOYMENT.md`) |
+| `COMMENTARY_BATCH_SIZE` | no (default 72) | Balls per AI commentary batch (~480 calls/day at defaults) |
+| `COMMENTARY_MAX_WAIT_MS` | no (default 180000) | Max wait before a commentary batch flushes |
+| `COMMENTARY_POLL_MS` | no (default 5000) | Commentary worker poll interval |
+| `COMMENTARY_MODEL` | no | Optional commentary-only model override (empty = `LLM_MODEL`) |
+| `SIMULATOR_INTERVAL_MS` | no (default 2500) | One ball every 2.5 s = 34,560 balls/day |
+| `SIMULATOR_ENABLED` | no (default `true`) | `false` is only for tests/local debugging; keep `true` for the live demo |
+| `ALLOW_SIMULATOR_PAUSE` | no (default `false`) | Admin pause stays disabled so the always-live demo cannot be stopped accidentally during evaluation |
 
 ## API contract
 
@@ -74,6 +153,7 @@ accidentally stop the always-live demo during evaluation.
 | `POST /api/auth/signup` | public | `{email, password, name}` → `{token, user}`; always creates a fan |
 | `POST /api/auth/login` | public | `{email, password}` → `{token, user}` |
 | `GET /api/admin/status` | admin | role enforced on the server |
+| `GET /api/admin/metrics` | admin | real counts only: balls, games, users, predictions, chat, moderation events, commentary jobs/coverage, connected fans, simulator state |
 | `GET /api/matches` | public | match list with live score summary |
 | `GET /api/matches/:id/balls?since=seq` | public | `{"balls":[...]}` ascending, EVERY ball after `seq` when no `limit` is given (server pages internally, never truncates); explicit `limit` honoured exactly |
 | `GET /api/matches/:id/scorecard` | public | deterministic scorecard derived from persisted balls |
@@ -318,11 +398,47 @@ admin metrics are counts at request time, not a live stream.
 
 ## Tests
 
+Local commands (from `package.json`):
+
 ```bash
-npm test
-npm run typecheck
-npm run build
+npm test            # Vitest suite — 170/170 passed on the participant's laptop
+npm run typecheck   # server + client TypeScript, no emit
+npm run build       # server tsc + Vite production build
 ```
+
+Deployed verification commands (read-only, safe against production;
+no auth, no writes, no simulate calls):
+
+```bash
+npm run smoke -- https://krikbuzz-live-30t5.onrender.com
+npm run load:test -- https://krikbuzz-live-30t5.onrender.com
+# omit the URL to target http://localhost:4000 instead
+```
+
+### Load benchmark — current criterion and the 22 Dec 2026 run
+
+The load benchmark connects 50 WebSocket clients, waits for 5 live
+balls on every client (250 deliveries), then verifies reconnect
+replay (disconnect, miss balls, reconnect with `since=lastSeq`,
+receive exactly the missed seqs in order).
+
+**Current pass criterion (tightened): maximum delivery latency
+< 1000 ms, and the script reports the count of deliveries over
+1 s** — alongside missed 0, duplicates 0, disordered 0 and exact
+replay. (The previous criterion was p95 < 1000 ms, which can hide
+slow tail deliveries; max + over-1s count cannot.)
+
+**Status of the evidence:** the deployed rerun on 22 Dec 2026
+under the new max-latency criterion passed (250/250,
+missed/duplicates/disordered 0, p50 -186 ms, p95 322 ms,
+max 324 ms including clock skew, atOrOver1000 0, reconnect replay
+exact for seq 6494, 6495; `LOAD TEST PASS`). An earlier same-day
+run under the old p95 criterion recorded p50 -209 ms, p95 860 ms,
+max 861 ms. Local and deployed results are
+listed separately in "Verification — local vs deployed" near the
+top; the local 50-client test below (pg-mem/loopback, max 34.7 ms)
+is a different measurement from the deployed one and neither
+substitutes for the other.
 
 Database tests run the real migration SQL against an in-memory Postgres
 (pg-mem), including duplicate-email, prediction-uniqueness and
@@ -335,8 +451,18 @@ admin+loop ticks broadcasting strictly ascending, heartbeat cleanup of
 a dead client, and a 50-client latency test asserting every one of
 250 deliveries (50 clients x 5 balls) arrives within 1 second of its
 database commit, exactly once (local pg-mem/loopback measurement:
-max 34.7ms across local runs, missed 0, duplicates 0 — deployed numbers are
-measured in Phase 8). Phase 3 v2 also tests the balls endpoint
+max 34.7ms across local runs, missed 0, duplicates 0 — a local
+measurement, not the deployed benchmark). Deployed verification
+against the live Render URL on 22 Dec 2026 is reported separately
+near the top of this README (smoke 12/12; load 250/250 with
+p50 -186ms / p95 322ms / max 324ms including clock skew,
+atOrOver1000 0, exact replay, LOAD TEST PASS under the
+max-latency criterion; Admin AI coverage 95% that day).
+The full suite is 170 tests across 17 files (`npm test`),
+**170/170 passed on the participant's laptop on 22 Dec 2026**, with
+clean typecheck and production build; Phase 7/8 add
+admin-metrics, client-UI and production tests (SPA fallback vs JSON
+404, cache headers, env validation, migrations path). Phase 3 v2 also tests the balls endpoint
 returning all 505 seeded balls with no explicit limit, client
 gap-recovery failure/incomplete-page handling, and simulator lease
 release on graceful shutdown. Phase 4 adds prediction tests: auth and
@@ -373,11 +499,31 @@ target/chase, tie, new game cycle) and API tests for matches, balls
 replay across sequence gaps, scorecard shape and simulate auth
 (admin 201, fan 403, anonymous 401), including the simulator lease.
 
-## AI usage log
+## AI assistance (transparent log)
 
-AI assistance was used during development, as permitted by the competition.
-Every phase is verified locally with automated tests before moving on, and
-the participant can explain the submitted code in the technical walkthrough.
+AI assistance was used during development, as permitted by the
+competition, and is declared here rather than hidden: architecture
+discussion, code generation phase by phase, test writing, UI
+implementation from the participant's own mockups, documentation
+drafting (including this README and `DEPLOYMENT.md`), and the
+AI-generated stadium artwork in `client/public/images/` (team
+crests/logo are original SVG drawn in code; mockup sample data
+was never copied — every number shown comes from the real APIs).
+Runtime AI is separate from development AI: the live app calls
+Gemini for chat moderation, batched commentary and Ask intent
+classification, with the deterministic fallbacks documented above.
+Each phase (0–8) was run and verified on the participant's laptop
+(automated tests, typecheck, production build, browser checks)
+before being committed and pushed, and deployed behaviour was
+verified against the live URL (smoke + load scripts above, with
+local vs deployed evidence kept separate). Automated AI tests use
+a mock LLM; live Gemini behaviour was verified separately in the
+browser/Admin (AI-labelled commentary, moderation block/approve,
+Ask answers and refusals; Admin AI coverage 95% on 22 Dec 2026).
+Phase 9 (bonus) is not done and Phase 10 (docs/walkthrough/
+submission) is in progress, so nothing in this log claims them.
+The participant can explain the submitted code in the technical
+walkthrough.
 
 ## Simulator rules (simplifications, documented honestly)
 
@@ -398,9 +544,17 @@ the participant can explain the submitted code in the technical walkthrough.
 
 ## Limitations
 
-- Free hosting tiers sleep when idle and cap monthly compute; the
-  deployment guide, honest free-tier limits and hosting options are
-  in `DEPLOYMENT.md`. Verify a deployment any time with
+- Phase 9 (bonus) is not done; Phase 10 (documentation,
+  walkthrough preparation, submission) is in progress. Screenshots
+  are pending genuine captures from the live site by Ammu — none
+  are in the repo yet. The load benchmark passed under the new
+  max-latency criterion on 22 Dec 2026 (see "Tests"); latency
+  values include client/server clock skew.
+- Free hosting tiers sleep when idle and cap monthly compute, so
+  availability until 31 Jan 2027 is at risk on free plans alone;
+  the deployment guide, verified free-tier limits (checked
+  2026-12-22), AI failure fallback and free vs paid options are in
+  `DEPLOYMENT.md`. Verify a deployment any time with
   `npm run smoke -- <url>` and `npm run load:test -- <url>`
   (50-client WebSocket delivery + reconnect replay, read-only).
 - AI commentary is labelled `ai` or `template` (fallback) so generated and
@@ -408,6 +562,12 @@ the participant can explain the submitted code in the technical walkthrough.
 - Chat moderation needs `LLM_API_KEY`; without it (or when the LLM is
   down/over quota) chat sends fail closed with 503. The chat rate
   limiter is single-process memory.
+- Single instance by design: WebSocket rooms, rate limiters and the
+  tick mutex live in one process. The simulator DB lease and
+  `SKIP LOCKED` job claiming prevent double-generation if a second
+  instance appears, but cross-instance fan-out (Redis pub/sub),
+  shared rate limiting, PWA/push/offline and voice Ask are documented
+  scaling/bonus paths, not implemented or claimed.
 - AI commentary delay is the batching trade-off above (~3 minutes at
   defaults); on free quota, moderation/Ask/commentary compete for the
   same daily calls, and exhausted quota leaves labelled template

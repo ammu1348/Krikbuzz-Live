@@ -96,7 +96,10 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-line bg-pitch/95 backdrop-blur">
+      {/* Solid bg-pitch, not bg-pitch/95: pitch is var(--bg) with no
+          <alpha-value>, so Tailwind generates nothing for the opacity
+          modifier and scrolled content showed through the sticky bar. */}
+      <header className="sticky top-0 z-30 border-b border-line bg-pitch">
         <div className="mx-auto flex w-full max-w-7xl items-center gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <a
             href="/"
@@ -292,7 +295,7 @@ export function Header({
 
       <nav
         aria-label="Main mobile"
-        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-pitch/97 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-pitch pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         {MOBILE_NAV.map(({ path, label, page, Icon }) => {
           const active = route.page === page;
