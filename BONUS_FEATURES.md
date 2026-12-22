@@ -7,8 +7,15 @@ passed 12/12 afterwards and the summary API, manifest and service
 worker were checked live. Voice Ask was verified live in the
 browser (mic allowed, transcript appeared, grounded answer
 returned). A final stability/security hardening pass (see
-`PHASE9_TEST_REPORT.md`) is in this working copy only and is not
-yet pushed/deployed. Redis pub/sub was
+`PHASE9_TEST_REPORT.md`) was laptop-verified (252/252 tests,
+typecheck, build with PWA precache log line, `npm audit` 0),
+pushed as commit `ced6a4f` and manually deployed on 22 Dec 2026,
+with deployed smoke 12/12 and the stricter 50-client load test
+passing (250/250, missed/duplicates/disordered/unexpected 0,
+exact replay; negative latency values are laptop/server clock
+skew, not real negative latency). Still pending manual checks:
+fresh-browser PWA offline reload and wicket-alert
+enable/reconnect. Redis pub/sub was
 deliberately **not** built (single-instance deployment; documented
 as future work, unclaimed).
 

@@ -614,15 +614,14 @@ Live at https://krikbuzz-live-30t5.onrender.com (Render service
 `krikbuzz-live`, Free plan, Singapore; Neon PostgreSQL, Singapore).
 Deployed verification on 22 Dec 2026: startup logs showed schema up
 to date, admin ready, `apiKeyConfigured=yes`, simulator live;
-`npm run smoke` passed 12/12 against the live URL; the 50-client
-`npm run load:test` delivered 250/250 balls (missed 0, duplicates 0,
-disordered 0, p95 860ms including client/server clock skew) with
-exact reconnect replay; a same-day rerun under the tightened
-max-latency criterion recorded max 324ms. Those are historical
-results for the build deployed then, measured with the previous
-load-script version; the script is now stricter (replay completed
-before measuring, REST cross-check of expected sequences, extras
-fail), so rerun it after deploying this copy for current evidence.
+`npm run smoke` passed 12/12 against the live URL. After the
+final hardening commit `ced6a4f` was pushed
+(`21da4ab..ced6a4f`) and manually deployed on 22 Dec 2026, smoke
+passed 12/12 again and the stricter 50-client
+`npm run load:test` (replay completed before measuring, REST
+cross-check of expected sequences, extras fail) passed:
+250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0, baseline seq 8564, expected 8565–8569.
+The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 Admin showed 95% AI commentary coverage at that check — coverage
 counts AI-labelled vs template lines; it is not a factual-accuracy
 measure. Accuracy is guarded separately by field-specific

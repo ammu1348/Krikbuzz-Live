@@ -61,12 +61,21 @@ function precacheBuildAssets(): Plugin {
         );
       }
       const template = readFileSync(path.join(publicDir, "sw.js"), "utf8");
+      // theme-init.js is precached critically under a stable name,
+      // so its content must feed the cache version too — otherwise
+      // an edit to it alone would keep serving the old cached copy.
+      const themeInit = readFileSync(
+        path.join(publicDir, "theme-init.js"),
+        "utf8"
+      );
       const version =
         "build-" +
         createHash("sha256")
           .update(buildAssets.join("\n"))
           .update("\n")
           .update(template)
+          .update("\n")
+          .update(themeInit)
           .digest("hex")
           .slice(0, 12);
       const sw = template

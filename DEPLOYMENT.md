@@ -9,17 +9,17 @@ manual database step on deploy.
 **Status (22 Dec 2026): deployed and live** at
 https://krikbuzz-live-30t5.onrender.com on the Free plan
 (source: https://github.com/ammu1348/Krikbuzz-Live; Phases 0–9
-complete/pushed/deployed, Phase 10 docs/submission in progress;
-a final hardening copy is not yet pushed/deployed), verified with
-the smoke (12/12) and the historical 22 Dec 2026 50-client load
-run (250/250, missed/duplicates/disordered 0, p50 -186 ms /
-p95 322 ms / max 324 ms including clock skew, exact replay,
-previous load-script version) below.
+complete/pushed/deployed, final hardening commit `ced6a4f`
+pushed `21da4ab..ced6a4f` and manually deployed, Phase 10
+docs/submission in progress), verified after that deploy with
+the smoke (12/12) and the stricter 22 Dec 2026 50-client load
+run (250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0, baseline seq 8564,
+expected 8565–8569) below.
 The steps are kept as the record of how it was set up and how to
 reproduce it. The benchmark criterion is **max latency < 1000 ms
 with the count of deliveries at or over 1 s reported**; the
-22 Dec 2026 deployed rerun under this criterion passed
-(max 324 ms, atOrOver1000 0; see README "Tests").
+22 Dec 2026 deployed run under this criterion passed
+(atOrOver1000 0; see README "Tests"). The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 
 **Nothing here enables a paid service, and nothing has been
 bought.** The blueprint starts on Render's free plan. Upgrading
@@ -79,8 +79,10 @@ commentary batching) is set by `render.yaml`. Do **not** set `PORT`
    delivery latency (current PASS criterion = **max latency
    < 1000 ms with the count of deliveries over 1 s reported**,
    zero missed/duplicates/disordered) and verifies reconnect
-   replay. The 22 Dec 2026 deployed rerun under this criterion
-   passed (max 324 ms, atOrOver1000 0). Against
+   replay. The 22 Dec 2026 deployed run of the stricter script
+   passed (250/250, missed/duplicates/disordered/unexpected 0,
+   exact replay of 8570, 8571, atOrOver1000 0; negative latency
+   values are laptop/server clock skew). Against
    localhost instead: `npm run smoke` / `npm run load:test` with
    no URL.
 7. Log in as admin on the live site, open **Admin**, and confirm real

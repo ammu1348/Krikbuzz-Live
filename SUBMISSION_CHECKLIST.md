@@ -24,7 +24,7 @@
 | 6 | Typecheck | Complete — clean on laptop, 22 Dec 2026 |
 | 7 | Production build | Complete — passed on laptop, 22 Dec 2026 |
 | 8 | Deployed smoke test | Complete (evidence below) |
-| 9 | 50-client load test under new max criterion | Complete — LOAD TEST PASS, max 324 ms, 22 Dec 2026 |
+| 9 | 50-client load test (stricter script, max criterion) | Complete — LOAD TEST PASS, 250/250, missed/duplicates/disordered/unexpected 0, exact replay, 22 Dec 2026 (negative latency = clock skew) |
 | 10 | Auth + admin live check | Pending — final live verification |
 | 11 | Mobile layout check | Pending |
 | 12 | AI moderation live check | Pending — final live verification |
@@ -32,7 +32,7 @@
 | 14 | Secret checks (repo + history + hosting) | Pending |
 | 15 | Hosting decision through 31 Jan 2027 | Pending — decision not taken |
 | 16 | Final submission before deadline | Pending |
-| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Complete — laptop-verified, pushed `21da4ab`, deployed, smoke 12/12, 22 Dec 2026. Redis/background push not built. Final hardening copy (252 tests) pending laptop/push/deploy |
+| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Complete — laptop-verified, pushed `21da4ab`, deployed, smoke 12/12, 22 Dec 2026. Redis/background push not built. Final hardening laptop-verified (252/252), pushed `ced6a4f`, deployed, smoke 12/12 + stricter load PASS, 22 Dec 2026. PWA offline + wicket manual checks pending |
 
 ---
 
@@ -75,8 +75,9 @@
 - Pending final pass (Ammu, after items 4 and 15):
   1. Screenshots added (item 4); confirm they render on GitHub
      after the push.
-  2. Load-test wording updated with the 22 Dec 2026 rerun under
-     the new max < 1000 ms criterion (item 9): max 324 ms.
+  2. Load-test wording updated with the 22 Dec 2026 stricter-script
+     run (item 9): 250/250, exact replay, negative latency values
+     explained as clock skew.
   3. Update hosting wording after the 31 Jan 2027 decision (item 15).
   4. Re-read every number in README/ARCHITECTURE against evidence;
      delete or date any number that cannot be proven.
@@ -95,7 +96,7 @@
 
 ## 5. Full test suite — Complete (laptop evidence)
 
-- Evidence: 210/210 Phase 9 tests passed on Ammu's laptop on 22 Dec 2026, across 21 files (final hardening copy: 252 tests, laptop run pending)
+- Evidence: **252/252 tests passed on Ammu's laptop on 22 Dec 2026, across 21 files** (final hardening suite; earlier Phase 9 suite was 210/210), clean typecheck, production build with PWA precache log line, `npm audit` 0 vulnerabilities
   in `tests/` (simulator, predictions, realtime replay, chat, Ask,
   AI commentary, auth, database, production, client UI, and more).
 - Command: `npm test`
@@ -118,7 +119,8 @@
 ## 7. Production build — Complete
 
 - Evidence: `npm run build` passed on Ammu's laptop on
-  22 Dec 2026 (1597 modules, built in 6.93s, no warnings).
+  22 Dec 2026 (final hardening build: 1601 modules, with the
+  `[pwa] dist/sw.js precaches …` log line).
 - Who: Ammu, in the project folder on her laptop.
 - How: run `npm run build` (server TypeScript build + Vite client
   build). It must finish with no errors. Record date + result here:
@@ -137,16 +139,17 @@
 - Condition: rerun after any redeploy; a new deploy needs a new
   12/12 before submitting.
 
-## 9. 50-client load test — Complete under new criterion
+## 9. 50-client load test — Complete (stricter script)
 
-- Evidence: deployed rerun on 22 Dec 2026 under the **new**
-  criterion (max < 1000 ms) delivered 250/250 balls to 50 clients
-  (0 missed, 0 duplicates, 0 disordered), p50 -186 ms, p95 322 ms,
-  max 324 ms, atOrOver1000 0, reconnect replay exact (missed
-  6494, 6495; replayed 6494, 6495) — `LOAD TEST PASS`. Latency
-  includes client/server clock skew (hence negative p50). An
-  earlier same-day run under the old p95 criterion recorded
-  p95 860 ms, max 861 ms.
+- Evidence: deployed run on 22 Dec 2026 against commit `ced6a4f`
+  with the stricter script (replay completed before measuring,
+  REST cross-check, unexpected deliveries fail) and the
+  max < 1000 ms criterion: 50 clients × 5 balls, baseline seq
+  8564, expected 8565–8569, 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0
+  — `LOAD TEST PASS`. The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
+  Earlier same-day runs with the previous script (max 324 ms;
+  p95 860 ms / max 861 ms under the old p95 criterion) are
+  superseded.
 - Who: Ammu (read-only against production; no auth, no writes).
 - How:
   1. Wake the live site first so the run is not measuring cold start.
@@ -313,11 +316,11 @@
 | --- | --- | --- |
 | 2026-12-22 | Live deployment | Live at https://krikbuzz-live-30t5.onrender.com |
 | 2026-12-22 | Deployed smoke | 12/12 passed |
-| 2026-12-22 | Deployed load (new max criterion) | LOAD TEST PASS: 250/250, 0 missed, 0 duplicates, 0 disordered, p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0, exact replay (6494, 6495) |
+| 2026-12-22 | Deployed load (stricter script, commit `ced6a4f`) | LOAD TEST PASS: 50 clients × 5 balls, baseline 8564, expected 8565–8569, 250/250, 0 missed/duplicates/disordered/unexpected, p50 -238 ms, p95 -214 ms, max -211 ms (negative = laptop clock behind server, approximate), atOrOver1000 0, exact replay (8570, 8571) |
 | 2026-12-22 | AI commentary coverage | 95% on Admin (dated measurement; coverage ≠ factual accuracy) |
-| 2026-12-22 | Full test suite | 210/210 Phase 9 tests passed, 21 test files (laptop); hardening copy 252/252 in dev environment, laptop run pending |
+| 2026-12-22 | Full test suite | 252/252 passed, 21 test files (laptop, final hardening); typecheck clean, build passed with PWA precache line, `npm audit` 0 vulnerabilities; commit `ced6a4f` pushed `21da4ab..ced6a4f`, manually deployed, smoke 12/12 |
 | 2026-12-22 | Typecheck | Clean (laptop) |
-| 2026-12-22 | Production build | Passed, 1597 modules, 6.93s (laptop) |
+| 2026-12-22 | Production build | Passed, 1601 modules, `[pwa] dist/sw.js precaches …` line present (laptop) |
 | 2026-12-22 | Screenshots | 5 genuine live captures added to README (home, live match, leaderboard, auth, admin) |
 |  | Hosting decision to 31 Jan 2027 | Pending |
 
@@ -356,15 +359,19 @@
   unclaimed; wicket alerts are foreground-only.
 
 
-## Final hardening verification (before claiming it live)
-- [ ] Apply `krikbuzz-live-final-stable.zip`, `npm test`
-      (expect 252/252, 21 files), `npm run typecheck`,
-      `npm run build` (check the `[pwa]` precache log line),
-      `npm audit` (never `audit fix --force`).
+## Final hardening verification — done 22 Dec 2026, manual checks left
+- [x] `npm test` 252/252 (21 files) on Ammu's laptop,
+      `npm run typecheck` clean, `npm run build` passed with the
+      `[pwa] dist/sw.js precaches …` log line, `npm audit`
+      0 vulnerabilities.
+- [x] Explicit-path staging, commit `ced6a4f`, push
+      `21da4ab..ced6a4f`, manual Render deploy (service live).
+- [x] Live smoke 12/12; stricter load test PASS (250/250,
+      missed/duplicates/disordered/unexpected 0, exact replay
+      8570, 8571; negative latency = clock skew).
 - [ ] Fresh-browser PWA procedure in `PHASE9_TEST_REPORT.md`
       (first visit → offline reload without an online reload).
-- [ ] Explicit-path `git add`, status review (no `.env`), commit,
-      push, manual Render deploy.
-- [ ] Live smoke 12/12, then rerun the stricter load test and
-      record the new dated numbers (22 Dec max 324 ms is
-      historical, previous script version).
+- [ ] Wicket-alert enable + reconnect no-duplicate browser check.
+- [ ] Rotate weak admin password; remove `ADMIN_*` from Render
+      after seeding.
+- [ ] Walkthrough practice; final submission before deadline.

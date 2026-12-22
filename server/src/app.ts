@@ -165,10 +165,11 @@ export function createApp(deps: {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
           } else if (
             filePath.endsWith("sw.js") ||
+            filePath.endsWith("theme-init.js") ||
             filePath.endsWith("manifest.webmanifest") ||
             filePath.endsWith(".html")
           ) {
-            // Service worker + manifest must revalidate every load,
+            // Service worker, theme-init + manifest must revalidate,
             // or a stale worker could pin an old shell after deploy.
             res.setHeader("Cache-Control", "no-cache");
           } else {

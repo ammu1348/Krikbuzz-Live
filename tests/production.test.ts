@@ -42,6 +42,7 @@ beforeAll(async () => {
   await writeFile(path.join(clientDist, "index.html"), '<div id="root"></div>');
   await writeFile(path.join(clientDist, "assets", "index-abc123.js"), "console.log(1)");
   await writeFile(path.join(clientDist, "images", "stadium-wide.webp"), "img");
+  await writeFile(path.join(clientDist, "theme-init.js"), "void 0");
 });
 afterAll(async () => {
   await rm(clientDist, { recursive: true, force: true });
@@ -65,6 +66,10 @@ describe("production static serving + SPA fallback", () => {
     expect(js.headers["cache-control"]).toContain("immutable");
     const img = await request(app()).get("/images/stadium-wide.webp");
     expect(img.headers["cache-control"]).toContain("max-age=86400");
+    // Unhashed shell script: revalidate like sw.js, never immutable.
+    const theme = await request(app()).get("/theme-init.js");
+    expect(theme.status).toBe(200);
+    expect(theme.headers["cache-control"]).toBe("no-cache");
   });
 
   it("unknown /api route stays JSON 404, missing file 404s", async () => {

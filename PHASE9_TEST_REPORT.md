@@ -8,7 +8,8 @@ laptop-verified Phase 9 (210/210 tests, typecheck, build,
 wicket toggle/Admin security events), pushed commit `21da4ab`,
 manually deployed on Render, and the deployed smoke test passed
 12/12. The final hardening section at the end of this file is
-newer and is **not yet laptop-verified, pushed or deployed**.
+newer: it was laptop-verified, pushed as commit `ced6a4f` and
+manually deployed on 22 Dec 2026 (details there).
 
 ## Results (22 Dec 2026, development environment)
 
@@ -102,7 +103,7 @@ flowchart LR
 ```
 
 ## Limitations
-- Phase 9 bonus is live; the final hardening pass below is not yet laptop-verified, pushed, or deployed.
+- Phase 9 bonus and the final hardening pass below are live (commit `ced6a4f`, deployed 22 Dec 2026). Still pending manual checks: fresh-browser PWA offline reload, wicket-alert enable/reconnect.
 - Notifications are foreground-only (no push server).
 - Offline mode shows the last public scorecard only; live data,
   chat, predictions, Ask and login need network.
@@ -110,19 +111,40 @@ flowchart LR
   some browsers send audio to their own speech service — this app
   stores no audio.
 - In-memory rate limits/counters are per-process, single instance.
-- `npm audit` result pending (see above).
+- `npm audit` on the participant's laptop: 0 vulnerabilities (22 Dec 2026).
 
 ## Final stability/security hardening (after Phase 9, this copy)
 
-Independent-review fixes, development-environment results
-(22 Dec 2026); not yet laptop-verified/pushed/deployed:
+Independent-review fixes. Development-environment results first,
+then laptop + deployed verification on 22 Dec 2026: **252/252
+tests passed on the participant's laptop (21 files)**, clean
+typecheck, production build passed with the
+`[pwa] dist/sw.js precaches …` log line, `npm audit` 0
+vulnerabilities. Committed as `ced6a4f`, pushed
+(`21da4ab..ced6a4f`), manually deployed on Render (service live),
+deployed smoke **12/12**, and the stricter deployed load test
+passed: 50 clients × 5 balls, baseline seq 8564, expected
+8565–8569, 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; `LOAD TEST PASS`.
+The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 
 | Check | Result |
 |-------|--------|
 | Full test suite (`npx vitest run --maxWorkers=2`) | **252/252 passed, 21 files** |
 | `npm run typecheck` | Clean (server + client) |
 | `npm run build` | Passed (JS 320.26 kB, CSS 25.29 kB); build log confirms `dist/sw.js` precaches the hashed JS/CSS with a content-derived cache version |
-| `npm audit` | **Could not run here** — registry policy blocks the audit endpoint in this environment (same as Phase 9). Ammu's laptop audit for Phase 9 reported 0 vulnerabilities; rerun on laptop for this copy, never `audit fix --force` |
+| `npm audit` | Could not run in the dev environment (registry policy blocks the audit endpoint); **on the participant's laptop: 0 vulnerabilities** (22 Dec 2026). Never `audit fix --force` |
+
+Post-deploy console fix (22 Dec 2026, this copy, not yet
+laptop-verified/pushed/deployed): the inline pre-paint theme
+script in `client/index.html` was blocked by the strict CSP
+(`script-src 'self'`), so it moved to external
+`client/public/theme-init.js`, loaded normally in `<head>` and
+precached critically by the service worker (its content feeds
+the cache version; served `no-cache`). No `unsafe-inline` added.
+Development-environment verification: full suite **253/253
+passed, 21 files** (one new theme/CSP test), typecheck clean,
+build passed, and `dist/index.html` contains only external
+script tags.
 
 What changed (42 new tests):
 1. **AI commentary validation** (`tests/ai-commentary.test.ts`
@@ -136,9 +158,11 @@ What changed (42 new tests):
    4→23): initial replay completed before measuring, common
    baseline barrier, expected sequences cross-checked against the
    REST balls endpoint, missing/duplicate/out-of-order/unexpected
-   all fail, reconnect replay compared unfiltered. The 22 Dec
-   deployed numbers (max 324 ms) are historical, measured with the
-   previous script; rerun after deploying this copy.
+   all fail, reconnect replay compared unfiltered. Run against
+   the deployed `ced6a4f` build on 22 Dec 2026 it passed
+   (250/250, missed/duplicates/disordered/unexpected 0, exact
+   replay of 8570, 8571; negative latency values are laptop/
+   server clock skew, not real negative latency).
 3. **WebSocket connection-limit race** (`tests/security.test.ts`
    +11): slots reserved synchronously before async DB lookup,
    idempotent release on failure/disconnect; `X-Forwarded-For`
@@ -150,10 +174,10 @@ What changed (42 new tests):
 5. **Documentation accuracy**: no guaranteed 24/7 or exact
    2.5-second claims (scheduled cadence while awake, free-tier
    sleep caveat); AI coverage distinguished from factual
-   accuracy; historical benchmarks distinguished from current
-   verification.
+   accuracy; older benchmark runs superseded by the dated
+   stricter-script run above.
 
-### Fresh-browser PWA manual verification (run after deploy)
+### Fresh-browser PWA manual verification (still pending — run against the live deploy)
 1. Fresh Incognito window, DevTools open; clear site data;
    confirm no service worker registered.
 2. Load `/` once, wait a few seconds. Application → Service

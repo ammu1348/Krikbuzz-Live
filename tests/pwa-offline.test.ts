@@ -74,7 +74,7 @@ describe("build-asset precache injection", () => {
     // Critical: addAll is all-or-nothing, so a missing JS/CSS fails
     // the install instead of activating a shell that cannot start.
     expect(sw).toContain(
-      'await cache.addAll(["/", "/index.html", ...BUILD_ASSETS]);'
+      'await cache.addAll(["/", "/index.html", "/theme-init.js", ...BUILD_ASSETS]);'
     );
     // Optional icons/images/manifest: individual adds, failures
     // logged and tolerated so one 404 cannot block offline support.
@@ -184,6 +184,41 @@ describe("manifest + icons + registration", () => {
     expect(main).toContain('serviceWorker.register("/sw.js"');
     // Registration is bundled code, never an inline script (CSP).
     expect(html).not.toContain("serviceWorker");
+  });
+
+  it("theme init is external (CSP-safe), pre-paint and precached", () => {
+    const html = read("client/index.html");
+    // No inline <script> anywhere: script-src 'self' blocks it and
+    // the console CSP error must not come back. Every script tag
+    // carries a src.
+    const scriptTags = html.match(/<script\b[^>]*>/g) ?? [];
+    expect(scriptTags.length).toBeGreaterThan(0);
+    for (const tag of scriptTags) expect(tag).toContain("src=");
+    // Loaded normally in <head> (no defer/async) before the app
+    // bundle, so the saved theme applies before first paint.
+    expect(html).toContain('<script src="/theme-init.js"></script>');
+    expect(html.indexOf("/theme-init.js")).toBeLessThan(
+      html.indexOf("/src/main.tsx")
+    );
+    expect(html).not.toContain("krikbuzz_theme");
+    // The external file holds the logic, key in sync with theme.ts.
+    const themeInit = read("client/public/theme-init.js");
+    expect(themeInit).toContain('localStorage.getItem("krikbuzz_theme")');
+    expect(themeInit).toContain("document.documentElement.dataset.theme");
+    expect(read("client/src/lib/theme.ts")).toContain(
+      'const STORAGE_KEY = "krikbuzz_theme";'
+    );
+    expect(() => new Function(themeInit)).not.toThrow();
+    // Offline: precached critically and on the fetch allowlist.
+    const sw = read("client/public/sw.js");
+    const precache = sw.match(/const PRECACHE = \[([\s\S]*?)\]/)?.[1] ?? "";
+    expect(precache).toContain('"/theme-init.js"');
+    expect(sw).toContain('url.pathname === "/theme-init.js"');
+    // Its content feeds the cache version (stable name, so an edit
+    // alone must still bust the old cache).
+    const viteConfig = read("client/vite.config.ts");
+    expect(viteConfig).toContain('path.join(publicDir, "theme-init.js")');
+    expect(viteConfig).toContain(".update(themeInit)");
   });
 });
 

@@ -18,7 +18,7 @@
  * Unbuilt (dev), the placeholders are plain valid JS and the worker
  * is never registered (registration is production-only).
  *
- * Install failure policy: the shell HTML and the JS/CSS bundles are
+ * Install failure policy: the shell HTML, theme-init.js and the JS/CSS bundles are
  * critical — they are precached with addAll, so if any of them
  * fails the whole install fails, the previous worker (if any) keeps
  * serving, and the browser retries on a later visit instead of
@@ -38,6 +38,7 @@ const BUILD_ASSETS = /*__BUILD_ASSETS__*/[];
 const PRECACHE = [
   "/",
   "/index.html",
+  "/theme-init.js",
   "/manifest.webmanifest",
   "/favicon.png",
   "/icons/icon-192.png",
@@ -55,11 +56,12 @@ self.addEventListener("install", (event) => {
       // Critical: shell + hashed JS/CSS. addAll is all-or-nothing,
       // so a missing bundle fails the install (see header) rather
       // than leaving a shell that cannot start offline.
-      await cache.addAll(["/", "/index.html", ...BUILD_ASSETS]);
+      await cache.addAll(["/", "/index.html", "/theme-init.js", ...BUILD_ASSETS]);
       // Optional: icons/images/manifest. One 404 must not block
       // offline support for the app itself.
       const optional = PRECACHE.filter(
-        (url) => url !== "/" && url !== "/index.html"
+        (url) =>
+          url !== "/" && url !== "/index.html" && url !== "/theme-init.js"
       );
       const results = await Promise.allSettled(
         optional.map((url) => cache.add(url))
@@ -101,6 +103,7 @@ function isCacheableStatic(url) {
     url.pathname.startsWith("/images/") ||
     url.pathname.startsWith("/icons/") ||
     url.pathname === "/manifest.webmanifest" ||
+    url.pathname === "/theme-init.js" ||
     url.pathname === "/favicon.png"
   );
 }

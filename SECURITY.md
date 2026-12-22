@@ -129,9 +129,9 @@ resources (no WAF/CDN on the free tier).
 - Phase 9C scan of the tree for key-shaped strings found only
   dummy test database URLs (`postgres://test:test@localhost…`).
 - `npm audit` could not run in the build environment (registry
-  policy returned 403 for the audit endpoint) — run it on the
-  development laptop before submission; never `audit fix
-  --force`.
+  policy returned 403 for the audit endpoint); on the
+  participant's laptop it reported **0 vulnerabilities** on
+  22 Dec 2026. Never `audit fix --force`.
 
 ### Security monitoring (Phase 9C)
 Admin → Security events shows aggregated counters since process
@@ -152,8 +152,8 @@ not attacks. Counters reset on restart and the panel says so.
 | 5 | No visibility into rejected auth / rate limits / WS abuse | Low | Fixed: Admin security-event counters |
 | 6 | Signup 409 reveals a registered email | Low | Accepted (usability); login itself does not enumerate. Documented, not hidden |
 | 7 | JWT stored in localStorage (XSS would expose it) | Medium | Mitigated by strict CSP + no innerHTML; httpOnly-cookie redesign noted as future work, not done in Phase 9 |
-| 8 | `npm audit` unavailable in build environment | Info | Run on laptop; result pending |
-| 9 | Inline pre-paint theme script blocked by CSP in production | Info | Known cosmetic issue (theme applies after mount); not "fixed" by weakening CSP |
+| 8 | `npm audit` unavailable in build environment | Info | Ran on participant's laptop 22 Dec 2026: 0 vulnerabilities |
+| 9 | Inline pre-paint theme script blocked by CSP in production | Info | Fixed: moved to external `/theme-init.js` (`script-src 'self'` unchanged, no unsafe-inline); precached critically by the service worker |
 
 Additional independent audit findings integrated in Phase 9C:
 WebSocket total-connection cap (200) alongside per-IP cap;

@@ -29,9 +29,9 @@ numbers as today's live numbers.
 | --- | --- |
 | Live URL | https://krikbuzz-live-30t5.onrender.com |
 | Deployed smoke test | 12/12 checks passed against the deployed site |
-| Deployed 50-client load test (historical, 22 Dec 2026, previous script version) | 250/250 deliveries, 0 missed, 0 duplicates, exact reconnect replay; p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0 (LOAD TEST PASS under max < 1000 ms). Script is now stricter; rerun after deploying the hardening copy for current numbers |
-| Load-test criterion | The 22 Dec 2026 rerun passed the **new** criterion: max 324 ms < 1000 ms, atOrOver1000 0. Latency includes client/server clock skew (p50 -186 ms), so values are approximate |
-| Automated tests | 210/210 Phase 9 tests passed on the laptop (21 files); final hardening copy has 252 tests — quote 252 only after running it on the laptop |
+| Deployed 50-client load test (22 Dec 2026, stricter script, commit `ced6a4f`) | 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; baseline seq 8564, expected 8565–8569 (LOAD TEST PASS under max < 1000 ms). Negative latency = laptop clock behind server, approximate — say so |
+| Load-test criterion | Max latency < 1000 ms with at-or-over-1s count reported; the 22 Dec 2026 stricter-script run passed with atOrOver1000 0. Latency values were negative because the laptop clock was behind the server clock — approximate, not real negative latency |
+| Automated tests | 252/252 tests passed on the laptop on 22 Dec 2026 (21 files), clean typecheck, build passed with PWA precache line, `npm audit` 0 vulnerabilities |
 | AI commentary coverage | 95% on the Admin page on 2026-12-22. Dated measurement of AI-labelled vs template lines — coverage is NOT factual accuracy. Read today's number from the Admin page live |
 
 ## Before the walkthrough (10 minutes early)
@@ -201,10 +201,10 @@ read code line by line; point at names.
 Show: `tests/` folder, then `/admin` with real numbers. Terminal
 commands are optional; only run them if asked and time allows.
 
-> "The project has 210 automated tests in 21 files from Phase 9,
-> and all 210 passed on my laptop. A final hardening pass adds
-> more tests for commentary validation, connection limits, the
-> load script and PWA precache." They cover the simulator, predictions,
+> "The project has 252 automated tests in 21 files, and all 252
+> passed on my laptop, including the final hardening tests for
+> commentary validation, connection limits, the load script and
+> PWA precache." They cover the simulator, predictions,
 > WebSocket replay, chat moderation, Ask, AI commentary validation,
 > auth, and the database migrations. The AI tests use a mock model,
 > so they prove our pipeline and safety checks; the live AI was
@@ -212,12 +212,13 @@ commands are optional; only run them if asked and time allows.
 >
 > "The deployed site passed a smoke test, 12 out of 12 checks. A
 > load test connected 50 WebSocket clients and delivered 250 out of
-> 250 balls, with zero missed and zero duplicates, and exact replay
-> after reconnect. The pass rule is maximum latency under one
-> second — p95 was 322 milliseconds, the maximum was 324, and zero
-> deliveries were at or over one second, so it passed. Latency
-> includes clock skew between my laptop and the server, so the
-> absolute values are approximate."
+> 250 balls, with zero missed, zero duplicates, zero out-of-order
+> and zero unexpected deliveries, and exact replay after reconnect.
+> The pass rule is maximum latency under one second, and zero
+> deliveries were at or over one second, so it passed. The measured
+> latency values were negative because my laptop clock was behind
+> the server clock, so I quote the delivery counts as the proof and
+> the latency only as approximate."
 >
 > "This Admin page shows real counts from the database: balls,
 > users, predictions, chat messages, moderation events, commentary
@@ -235,8 +236,9 @@ Say the limitations yourself, before the evaluator finds them.
 > template line covers the live moment. The free hosting can sleep
 > when idle, so the first visitor may wait while it wakes, and the
 > match resumes from the database after waking. Only Gemini is
-> implemented for AI; other providers are not. Screenshots are still
-> pending in the README, and the final hosting decision to keep the
+> implemented for AI; other providers are not. The fresh-browser
+> offline PWA check and the wicket-alert reconnect check are still
+> manual checks I owe, and the final hosting decision to keep the
 > link live until 31 January is still to be taken."
 >
 > "To summarise: a self-running simulated match, exact database
@@ -286,7 +288,7 @@ npm run smoke -- https://krikbuzz-live-30t5.onrender.com
 npm run load:test -- https://krikbuzz-live-30t5.onrender.com --clients 50 --balls 5
 ```
 
-- `npm test` runs the Vitest suite in `tests/` (252 tests, 21 files in this copy; 210/210 Phase 9 suite passed on the laptop).
+- `npm test` runs the Vitest suite in `tests/` (252/252 passed on the laptop on 22 Dec 2026, 21 files).
 - `npm run typecheck` type-checks server and client TypeScript.
 - `npm run build` builds the server and the Vite client.
 - `npm run smoke` (`scripts/smoke.mjs`) is read-only: health, matches,
@@ -295,9 +297,9 @@ npm run load:test -- https://krikbuzz-live-30t5.onrender.com --clients 50 --ball
   connects WebSocket clients, counts missed/duplicate/out-of-order
   balls, measures latency, and verifies reconnect replay. The
   script's pass rule is max < 1000 ms with the at-or-over-1s count
-  reported; the 22 Dec 2026 deployed rerun passed with max 324 ms
-  (see the verified facts table). Do not edit the script live to
-  make it pass.
+  reported; the 22 Dec 2026 deployed stricter-script run passed
+  (250/250, exact replay; negative latency = clock skew — see the
+  verified facts table). Do not edit the script live to make it pass.
 
 Never demo: `npm run migrate`, `npm run seed:admin`, any deploy, or
 any command that prints environment variables.
@@ -650,22 +652,28 @@ client error does not crash the process. A failed tick does not
 broadcast a ball that was not saved — save first, broadcast second.
 
 **Q38. How many tests, and what do they prove?**
-210 Phase 9 tests in 21 files passed on the laptop; the final hardening copy has 252. Database tests run
+252 tests in 21 files passed on the laptop on 22 Dec 2026. Database tests run
 the real migration SQL on in-memory Postgres; WebSocket tests use
 real clients for replay/order/heartbeat; prediction, chat, Ask, and
 commentary tests cover the safety rules. AI tests mock the model —
 they prove our pipeline, not live model quality.
 
 **Q39. What deployed verification did you run?**
-Smoke test 12/12 against the live URL, and a 50-client load test:
-250/250 deliveries, 0 missed, 0 duplicates, 0 disordered, exact
-reconnect replay, p95 322 ms and max 324 ms including clock skew.
+Smoke test 12/12 against the live URL, and the stricter 50-client
+load test on 22 Dec 2026 (commit `ced6a4f`): 250/250 deliveries,
+0 missed, 0 duplicates, 0 disordered, 0 unexpected, exact
+reconnect replay of 8570, 8571. Latency values were negative
+(p50 -238 ms, p95 -214 ms, max -211 ms) because the laptop clock
+was behind the server clock — approximate, not real negative
+latency.
 
 **Q40. Does the load test pass the latency rule?**
-Yes. The rule is max < 1000 ms, and the deployed rerun on
-22 Dec 2026 passed: max 324 ms, p95 322 ms, atOrOver1000 0,
-250/250 deliveries, exact replay. Latency includes client/server
-clock skew, so I quote it with that caveat.
+Yes. The rule is max < 1000 ms with the at-or-over-1s count
+reported, and the deployed stricter-script run on 22 Dec 2026
+passed: atOrOver1000 0, 250/250 deliveries, 0 missed/duplicates/
+disordered/unexpected, exact replay. The latency numbers were
+negative due to laptop/server clock skew, so I quote them only
+with that caveat.
 
 **Q41. How would you scale to 10,000 fans?**
 Honestly: not with this single instance. The documented path is
@@ -769,19 +777,20 @@ Tables worth naming (all in `migrations/001_init.sql`, plus
 
 ## Tests and deployment demo (what to show, what to say)
 
-1. Show `tests/` — 17 files. Name a few: `tests/realtime.test.ts`
+1. Show `tests/` — 21 files. Name a few: `tests/realtime.test.ts`
    (replay), `tests/predictions.test.ts` (locking/settlement),
    `tests/chat.test.ts` (moderation), `tests/ask.test.ts` (refusal),
    `tests/ai-commentary.test.ts` (validation),
    `tests/database.test.ts` (real migration SQL).
-2. Say: "210/210 Phase 9 tests passed on my laptop." If asked to run them, run
+2. Say: "252/252 tests passed on my laptop." If asked to run them, run
    `npm test` and let it finish; do not talk over a running suite.
 3. Show `scripts/smoke.mjs` and `scripts/load-test.mjs` briefly:
    read-only, safe against production, no writes, no simulate calls.
-4. Quote deployed results exactly: smoke 12/12; load 250/250,
-   p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0, exact
-   replay — LOAD TEST PASS under the max < 1000 ms criterion,
-   latency including clock skew.
+4. Quote deployed results exactly: smoke 12/12; stricter load
+   250/250, missed/duplicates/disordered/unexpected 0, exact
+   replay of 8570, 8571, atOrOver1000 0 — LOAD TEST PASS;
+   latency values negative only because of laptop/server clock
+   skew.
 5. Show deployment shape: `render.yaml` (one Render web service,
    health check `/api/health`, auto-deploy off so a surprise push
    cannot restart the demo) and `DEPLOYMENT.md` for the honest
@@ -854,8 +863,9 @@ yourself starting one, stop and use the honest version.
 - ❌ "Hosting is sorted until 31 Jan 2027." → ✅ Decision still
   pending; free-tier limits documented in `DEPLOYMENT.md`.
 - ❌ "Every ball always arrives within 1 second." → ✅ The dated
-  deployed rerun passed max < 1000 ms (max 324 ms, 22 Dec 2026);
-  latency includes clock skew and one run is not a guarantee.
+  deployed stricter-script run passed on 22 Dec 2026 (250/250,
+  atOrOver1000 0, exact replay); latency values were negative due
+  to clock skew and one run is not a guarantee.
 - ❌ "AI coverage is 95%." (without a date) → ✅ "95% on the Admin
   page on 2026-12-22; today's number is on screen."
 - ❌ "Screenshots show today's score." → ✅ Genuine live captures
@@ -883,9 +893,10 @@ yourself starting one, stop and use the honest version.
 - [ ] Fan login ready; admin tab ready; no secrets on screen
 - [ ] Tabs in order: Home, Live Match, Leaderboard, Admin, repo
 - [ ] One prediction bucket decided; Ask questions decided
-- [ ] Verified facts memorised: 210/210 Phase 9 tests on laptop,
-      smoke 12/12, load 250/250 historical 22 Dec run (p95 322,
-      max 324, atOrOver1000 0, PASS, previous script version),
+- [ ] Verified facts memorised: 252/252 tests on laptop, smoke
+      12/12, stricter load 250/250 on 22 Dec 2026 (missed/
+      duplicates/disordered/unexpected 0, exact replay 8570, 8571,
+      atOrOver1000 0, PASS; negative latency = clock skew),
       AI coverage 95% on 2026-12-22 (coverage, not accuracy)
 - [ ] Limitations ready to say yourself, without being asked
 

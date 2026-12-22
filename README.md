@@ -25,8 +25,13 @@ real fixture and uses no external cricket API.
 > stability/security hardening pass (field-specific commentary
 > validation, load-test measurement accuracy, WebSocket
 > connection-limit race fix, PWA precache of hashed build assets)
-> is in this working copy and is **not yet pushed or deployed** —
-> the live site still runs `21da4ab` until it is. Redis pub/sub
+> was then laptop-verified (252/252 tests, 21 files, clean
+> typecheck, production build with the PWA precache log line,
+> `npm audit` 0 vulnerabilities), committed as `ced6a4f`, pushed
+> (`21da4ab..ced6a4f`) and manually deployed on Render on
+> 22 Dec 2026, with the deployed smoke test passing 12/12 and the
+> stricter 50-client load test passing afterwards (see
+> Verification below). Redis pub/sub
 > and background push are deliberately not built. See
 > `BONUS_FEATURES.md`, `SECURITY.md` and `PHASE9_TEST_REPORT.md`.
 > **Phase 10 (documentation, walkthrough preparation and
@@ -52,25 +57,20 @@ never merged into one number.
 
 | Where | What was run | Result |
 |---|---|---|
-| Local (participant's laptop) | `npm test` (Vitest, 21 files; DB tests on in-memory Postgres, AI tests with a mock LLM) | **210/210 tests passed** (22 Dec 2026, Phase 9), plus clean typecheck, production build and `npm audit` 0 vulnerabilities |
-| Local (final hardening working copy) | `npx vitest run --maxWorkers=2` | **252/252 tests passed, 21 files**, clean typecheck and production build (not yet laptop-verified, pushed or deployed) |
+| Local (participant's laptop, 22 Dec 2026) | `npm test` (Vitest, 21 files; DB tests on in-memory Postgres, AI tests with a mock LLM) | **252/252 tests passed** (final hardening; the earlier Phase 9 suite was 210/210), clean typecheck, production build passed with the `[pwa] dist/sw.js precaches …` log line, and `npm audit` 0 vulnerabilities |
 | Deployed (live Render URL, 22 Dec 2026) | `npm run smoke -- https://krikbuzz-live-30t5.onrender.com` | **12/12 checks passed** |
-| Deployed (live Render URL, 22 Dec 2026) | `npm run load:test -- https://krikbuzz-live-30t5.onrender.com` (50 WebSocket clients × 5 balls) | **250/250 deliveries, missed 0, duplicates 0, disordered 0, reconnect replay exact**; latency p50 **-186 ms**, p95 **322 ms**, max **324 ms**, atOrOver1000 **0** — **LOAD TEST PASS under the max < 1000 ms criterion** |
+| Deployed (live Render URL, 22 Dec 2026, commit `ced6a4f`) | `npm run load:test -- https://krikbuzz-live-30t5.onrender.com` (50 WebSocket clients × 5 balls, stricter script) | **250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0** — **LOAD TEST PASS under the max < 1000 ms criterion** (baseline seq 8564, expected 8565–8569) |
 | Deployed (live Admin page, 22 Dec 2026) | Admin metrics read in the browser | AI commentary coverage **95%** at that moment (a point-in-time count of AI-labelled vs template lines — coverage is NOT factual accuracy; it moves as new template lines arrive and batches apply) |
 
-Latency honesty: load-test latency is client receive time minus
-the ball's stored `createdAt`, so it includes client/server clock
-skew — that is why p50 is negative (-186 ms). Treat the absolute
-values as approximate; the delivery counts (missed / duplicates /
-disorder / replay) do not depend on the clocks.
+Latency honesty: The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
 
 Benchmark criterion: the pass criterion is **maximum latency
 < 1000 ms, with the count of deliveries at or over 1 s reported**
-(previously p95 < 1000 ms). The deployed rerun on 22 Dec 2026
-under this criterion passed: 250/250 deliveries, missed 0,
-duplicates 0, disordered 0, p50 -186 ms, p95 322 ms, max 324 ms,
-atOrOver1000 0, reconnect replay exact (missed 6494, 6495;
-replayed 6494, 6495). See "Tests" below.
+(previously p95 < 1000 ms). The deployed run on 22 Dec 2026 with
+the stricter script (initial replay completed before measuring,
+expected sequences cross-checked against the REST balls endpoint,
+unexpected/extra deliveries fail) passed: 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0,
+baseline seq 8564, expected 8565–8569. See "Tests" below.
 
 ## What it does (mapped to the brief)
 
@@ -83,7 +83,7 @@ replayed 6494, 6495). See "Tests" below.
 | Fan chat | Authenticated, persistent, 5 msgs/10s, word-list + LLM moderation, fail-closed |
 | AI commentary + Ask | Grounded, validated, labelled AI/Template lines; Ask classifies intent only, numbers from the DB |
 | Admin | Real metrics only (balls, games, connected fans, AI coverage, job counts); simulate-one-ball, no pause |
-| Engineering | 252 automated tests in this working copy (210/210 Phase 9 suite passed on the participant's laptop), SQL migrations, smoke + 50-client load scripts, deployed on Render + Neon |
+| Engineering | 252 automated tests passed on the participant's laptop (22 Dec 2026, 21 files), SQL migrations, smoke + 50-client load scripts, deployed on Render + Neon |
 
 ## Screenshots
 
@@ -460,7 +460,7 @@ Full detail and demo plan: `BONUS_FEATURES.md`; test evidence:
 Local commands (from `package.json`):
 
 ```bash
-npm test            # Vitest suite — 210/210 (Phase 9) passed on the participant's laptop; this hardening copy is 252 tests
+npm test            # Vitest suite — 252/252 passed on the participant's laptop, 22 Dec 2026 (21 files)
 npm run typecheck   # server + client TypeScript, no emit
 npm run build       # server tsc + Vite production build
 ```
@@ -487,21 +487,16 @@ receive exactly the missed seqs in order).
 replay. (The previous criterion was p95 < 1000 ms, which can hide
 slow tail deliveries; max + over-1s count cannot.)
 
-**Status of the evidence (historical):** the deployed rerun on
-22 Dec 2026 under the new max-latency criterion passed (250/250,
-missed/duplicates/disordered 0, p50 -186 ms, p95 322 ms,
-max 324 ms including clock skew, atOrOver1000 0, reconnect replay
-exact for seq 6494, 6495; `LOAD TEST PASS`). An earlier same-day
-run under the old p95 criterion recorded p50 -209 ms, p95 860 ms,
-max 861 ms. Those runs used the previous version of the load
-script; the script has since been made stricter (initial replay
-completed before measuring, expected sequences cross-checked
-against the REST balls endpoint, unexpected/extra deliveries fail
-instead of being filtered out), so the 22 Dec numbers are
-historical evidence for the deployed build at that time, not a
-current verification of this working copy. Rerun
-`npm run load:test` after deploying this copy and record the new
-numbers with their date. Local and deployed results are
+**Status of the evidence (current):** after commit `ced6a4f` was
+pushed (`21da4ab..ced6a4f`) and manually deployed on Render on
+22 Dec 2026, the stricter load script was run against the live
+URL and passed: 50 clients × 5 balls, baseline seq 8564, expected
+8565–8569, 250/250 deliveries, missed 0, duplicates 0, disordered 0, unexpected 0, reconnect replay exact (missed 8570, 8571; replayed 8570, 8571); latency p50 -238 ms, p95 -214 ms, max -211 ms, atOrOver1000 0; `LOAD TEST PASS`.
+The negative latency values are not real negative latency: latency is client receive time minus the ball's stored `createdAt`, and the laptop clock was behind the server clock, so the values are offset by that clock skew and only approximate. The delivery counts (missed / duplicates / disorder / unexpected / replay) do not depend on the clocks.
+Earlier same-day runs with the previous script version (max
+324 ms under the max-latency criterion; p95 860 ms / max 861 ms
+under the old p95 criterion) are superseded by this run. Local
+and deployed results are
 listed separately in "Verification — local vs deployed" near the
 top; the local 50-client test below (pg-mem/loopback, max 34.7 ms)
 is a different measurement from the deployed one and neither
@@ -521,13 +516,15 @@ database commit, exactly once (local pg-mem/loopback measurement:
 max 34.7ms across local runs, missed 0, duplicates 0 — a local
 measurement, not the deployed benchmark). Deployed verification
 against the live Render URL on 22 Dec 2026 is reported separately
-near the top of this README (smoke 12/12; load 250/250 with
-p50 -186ms / p95 322ms / max 324ms including clock skew,
-atOrOver1000 0, exact replay, LOAD TEST PASS under the
-max-latency criterion; Admin AI coverage 95% that day).
-The Phase 9 suite was 210 tests across 21 files; this final hardening copy is 252 tests across 21 files (`npm test`),
-**210/210 (Phase 9 suite) passed on the participant's laptop on 22 Dec 2026**, with
-clean typecheck and production build; Phase 7/8 add
+near the top of this README (smoke 12/12; stricter load run
+250/250, missed/duplicates/disordered/unexpected 0, exact replay
+of 8570, 8571, LOAD TEST PASS; latency values negative only
+because of laptop/server clock skew, see above; Admin AI
+coverage 95% that day).
+The suite is 252 tests across 21 files and **252/252 passed on
+the participant's laptop on 22 Dec 2026**, with clean typecheck,
+production build (PWA precache log line present) and
+`npm audit` 0 vulnerabilities; Phase 7/8 add
 admin-metrics, client-UI and production tests (SPA fallback vs JSON
 404, cache headers, env validation, migrations path). Phase 3 v2 also tests the balls endpoint
 returning all 505 seeded balls with no explicit limit, client
@@ -589,9 +586,10 @@ browser/Admin (AI-labelled commentary, moderation block/approve,
 Ask answers and refusals; Admin AI coverage 95% on 22 Dec 2026).
 Phase 9 bonus was built after Phases 0–8, laptop-verified,
 pushed and deployed on 22 Dec 2026. A final stability/security
-hardening pass after that is in this working copy only (not yet
-pushed/deployed). Phase 10 (docs/walkthrough/submission) is in
-progress.
+hardening pass after that was laptop-verified (252/252), pushed
+as commit `ced6a4f` and manually deployed the same day, with
+deployed smoke 12/12 and the stricter load test passing.
+Phase 10 (docs/walkthrough/submission) is in progress.
 The participant can explain the submitted code in the technical
 walkthrough.
 
@@ -618,17 +616,19 @@ walkthrough.
 
 ## Limitations
 
-- Phase 9 bonus (9A–9E) is live (deployed 22 Dec 2026); Redis
-  pub/sub and background push not done. The final hardening pass
-  in this copy is not yet pushed/deployed, so the live site does
-  not have it yet. Wicket notifications are foreground-only; offline mode
+- Phase 9 bonus (9A–9E) and the final hardening pass (commit
+  `ced6a4f`) are live (deployed 22 Dec 2026); Redis pub/sub and
+  background push not done. Wicket notifications are
+  foreground-only and their enable/reconnect behaviour still
+  needs a manual browser check; the fresh-browser PWA offline
+  reload check is also still pending. Offline mode
   shows the last public scorecard, labelled with its save time.
   Phase 10 (documentation,
   walkthrough preparation, submission) is in progress. Genuine
   live-site screenshots (dark theme, 22 Dec 2026) are in the
-  Screenshots section above. The load benchmark passed under the new
-  max-latency criterion on 22 Dec 2026 (see "Tests"); latency
-  values include client/server clock skew.
+  Screenshots section above. The stricter load benchmark passed
+  on 22 Dec 2026 (see "Tests"); its negative latency values are
+  a laptop/server clock-skew artefact, not real negative latency.
 - Free hosting tiers sleep when idle and cap monthly compute, so
   availability until 31 Jan 2027 is at risk on free plans alone;
   the deployment guide, verified free-tier limits (checked
