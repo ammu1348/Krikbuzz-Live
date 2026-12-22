@@ -7,18 +7,24 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phases 1-7 verified on the participant's laptop and pushed
-> (live match simulator, deterministic scorecard, native WebSocket
-> broadcast with reconnect replay, predictions with a live
-> leaderboard, fan chat with AI moderation, grounded AI commentary
-> and Ask the Match, premium five-page UI with admin metrics).
-> Phase 8 (deployment preparation) is in progress.
+> Status: Phases 1-8 verified and pushed (live match simulator,
+> deterministic scorecard, native WebSocket broadcast with reconnect
+> replay, predictions with a live leaderboard, fan chat with AI
+> moderation, grounded AI commentary and Ask the Match, premium
+> five-page UI with admin metrics, production deployment on Render
+> with deployed smoke and 50-client load verification).
 
 ## Live demo
 
-Deployment is prepared (see `DEPLOYMENT.md`); the live URL will be
-added here once the Render service is created and verified. The demo
-is a simulated match with fictional teams — no real match data.
+**https://krikbuzz-live-30t5.onrender.com**
+
+The demo is a simulated match with fictional teams — no real match
+data. Deployed verification on 22 Dec 2026: smoke test 12/12 checks
+passed against the live URL; the 50-client load test delivered
+250/250 balls with 0 missed, 0 duplicates and exact reconnect
+replay (p95 latency 860 ms including client/server clock skew).
+Note: the free Render instance sleeps after inactivity, so the
+first visit after a quiet period can take about a minute to wake.
 
 ## Stack
 
