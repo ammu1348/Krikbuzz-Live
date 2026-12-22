@@ -32,7 +32,7 @@
 | 14 | Secret checks (repo + history + hosting) | Pending |
 | 15 | Hosting decision through 31 Jan 2027 | Pending — decision not taken |
 | 16 | Final submission before deadline | Pending |
-| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Built in working copy; laptop verification + push + deploy pending. Redis/background push not built |
+| 17 | Phase 9 bonus 9A–9E (summary, PWA/offline, security, Voice Ask, wicket alerts) | Complete — laptop-verified, pushed `21da4ab`, deployed, smoke 12/12, 22 Dec 2026. Redis/background push not built. Final hardening copy (252 tests) pending laptop/push/deploy |
 
 ---
 
@@ -63,7 +63,7 @@
   coverage on 2026-12-22.
 - Still do once before submitting (does not change the status):
   cold-open the URL, wait through any free-tier wake-up, confirm the
-  score moves every 2.5 seconds.
+  score moves about every 2.5 seconds while the server is awake (free-tier sleep pauses it).
 
 ## 3. README + ARCHITECTURE — Complete for presence; final pass pending
 
@@ -95,7 +95,7 @@
 
 ## 5. Full test suite — Complete (laptop evidence)
 
-- Evidence: 170/170 tests passed on Ammu's laptop on 22 Dec 2026, across 17 files
+- Evidence: 210/210 Phase 9 tests passed on Ammu's laptop on 22 Dec 2026, across 21 files (final hardening copy: 252 tests, laptop run pending)
   in `tests/` (simulator, predictions, realtime replay, chat, Ask,
   AI commentary, auth, database, production, client UI, and more).
 - Command: `npm test`
@@ -175,7 +175,7 @@
      AI vs template, connected fans, simulator live).
   4. Confirm a fan account cannot open admin metrics (server-side
      role check on `/api/admin/metrics`, not just a hidden page).
-  5. Confirm admin controls cannot stop the always-live simulator
+  5. Confirm there is no admin pause control (not a 24/7 guarantee — free-tier sleep pauses the match)
      in the deployed configuration.
 - Done when: all five checks pass on the live URL. Record date:
   `__________`.
@@ -314,15 +314,15 @@
 | 2026-12-22 | Live deployment | Live at https://krikbuzz-live-30t5.onrender.com |
 | 2026-12-22 | Deployed smoke | 12/12 passed |
 | 2026-12-22 | Deployed load (new max criterion) | LOAD TEST PASS: 250/250, 0 missed, 0 duplicates, 0 disordered, p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0, exact replay (6494, 6495) |
-| 2026-12-22 | AI commentary coverage | 95% on Admin (dated measurement) |
-| 2026-12-22 | Full test suite | 170/170 passed, 17 test files (laptop) |
+| 2026-12-22 | AI commentary coverage | 95% on Admin (dated measurement; coverage ≠ factual accuracy) |
+| 2026-12-22 | Full test suite | 210/210 Phase 9 tests passed, 21 test files (laptop); hardening copy 252/252 in dev environment, laptop run pending |
 | 2026-12-22 | Typecheck | Clean (laptop) |
 | 2026-12-22 | Production build | Passed, 1597 modules, 6.93s (laptop) |
 | 2026-12-22 | Screenshots | 5 genuine live captures added to README (home, live match, leaderboard, auth, admin) |
 |  | Hosting decision to 31 Jan 2027 | Pending |
 
 
-## 17. Phase 9 bonus: AI innings summary — Pending laptop/deploy verification
+## 17. Phase 9 bonus: AI innings summary — Complete (live 22 Dec 2026)
 
 - Built: `GET /api/matches/:id/summary` (public, rate limited),
   deterministic facts (total/top scorer/best bowler), LLM rewording
@@ -349,19 +349,22 @@
   5. Manual Render deploy; recheck the panel on the live site and
      rerun deployed smoke. Note: the first live view of a completed
      innings may spend one LLM call; the label shown is the truth.
-- Done when: laptop tests/typecheck/build pass, the panel is
-  screenshot-verified locally and live, and the commit is pushed.
-  Until then do not claim the bonus is deployed. Redis pub/sub
-  and background push remain not done and unclaimed; wicket
-  alerts are foreground-only.
+- Done 22 Dec 2026: laptop 210/210, typecheck/build/audit clean,
+  panel screenshot-verified locally, commit `21da4ab` pushed,
+  manual Render deploy, deployed smoke 12/12, live summary API
+  checked. Redis pub/sub and background push remain not done and
+  unclaimed; wicket alerts are foreground-only.
 
 
-## Phase 9 bonus verification (before claiming it)
-- [ ] Apply zip, `npm run migrate` (003), `npm test`,
-      `npm run typecheck`, `npm run build`, `npm audit`
-      (never `audit fix --force`).
-- [ ] Manual browser checklist in `PHASE9_TEST_REPORT.md`
-      (summary, install/offline, voice, wicket alerts, admin
-      security events, light/dark/mobile).
-- [ ] Explicit-path `git add`, status review, commit, push,
-      manual Render deploy, live smoke + checklist again live.
+## Final hardening verification (before claiming it live)
+- [ ] Apply `krikbuzz-live-final-stable.zip`, `npm test`
+      (expect 252/252, 21 files), `npm run typecheck`,
+      `npm run build` (check the `[pwa]` precache log line),
+      `npm audit` (never `audit fix --force`).
+- [ ] Fresh-browser PWA procedure in `PHASE9_TEST_REPORT.md`
+      (first visit → offline reload without an online reload).
+- [ ] Explicit-path `git add`, status review (no `.env`), commit,
+      push, manual Render deploy.
+- [ ] Live smoke 12/12, then rerun the stricter load test and
+      record the new dated numbers (22 Dec max 324 ms is
+      historical, previous script version).

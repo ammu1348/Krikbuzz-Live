@@ -14,7 +14,8 @@
 ## The one-line explanation (say this first)
 
 > "Krikbuzz Live is a real-time simulated T20 match centre. The match
-> bowls one ball every 2.5 seconds by itself. Fans watch the live
+> bowls a ball about every 2.5 seconds by itself while the server
+> is awake. Fans watch the live
 > score, predict the next over, chat with AI moderation, and ask AI
 > questions about the match — but the score always comes from the
 > database. The AI never invents a number."
@@ -28,10 +29,10 @@ numbers as today's live numbers.
 | --- | --- |
 | Live URL | https://krikbuzz-live-30t5.onrender.com |
 | Deployed smoke test | 12/12 checks passed against the deployed site |
-| Deployed 50-client load test | 250/250 deliveries, 0 missed, 0 duplicates, exact reconnect replay; p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0 (LOAD TEST PASS under max < 1000 ms) |
+| Deployed 50-client load test (historical, 22 Dec 2026, previous script version) | 250/250 deliveries, 0 missed, 0 duplicates, exact reconnect replay; p50 -186 ms, p95 322 ms, max 324 ms, atOrOver1000 0 (LOAD TEST PASS under max < 1000 ms). Script is now stricter; rerun after deploying the hardening copy for current numbers |
 | Load-test criterion | The 22 Dec 2026 rerun passed the **new** criterion: max 324 ms < 1000 ms, atOrOver1000 0. Latency includes client/server clock skew (p50 -186 ms), so values are approximate |
-| Automated tests | 170/170 tests passed on the laptop, across 16 test files in `tests/` |
-| AI commentary coverage | 95% on the Admin page on 2026-12-22. This is a dated measurement, not a promise about today — read today's number from the Admin page live |
+| Automated tests | 210/210 Phase 9 tests passed on the laptop (21 files); final hardening copy has 252 tests — quote 252 only after running it on the laptop |
+| AI commentary coverage | 95% on the Admin page on 2026-12-22. Dated measurement of AI-labelled vs template lines — coverage is NOT factual accuracy. Read today's number from the Admin page live |
 
 ## Before the walkthrough (10 minutes early)
 
@@ -44,7 +45,7 @@ numbers as today's live numbers.
 3. Open these tabs in order: Home (`/`), Live Match (`/match/demo`),
    Leaderboard (`/leaderboard`), Admin (`/admin`), and the code
    repository. Keep `README.md` and `ARCHITECTURE.md` one click away.
-4. Check the score is moving (one ball every 2.5 seconds). If it is
+4. Check the score is moving (a ball about every 2.5 seconds while awake). If it is
    not, follow the backup plan near the end of this document — do not
    improvise a fix live.
 5. Keep a terminal ready in the project folder, but only run the
@@ -83,8 +84,10 @@ Show: `/` — wait for the score to change at least twice.
 > "Hello. This is Krikbuzz Live. It is a real-time cricket match
 > centre for a simulated T20 match. The two teams are fictional:
 > Emerald City XI and Harbor Royals. There is no external cricket
-> API. Our own simulator bowls one ball every 2.5 seconds, even if
-> nobody is watching. Please watch the score — it changes by itself.
+> API. Our own simulator bowls a ball about every 2.5 seconds
+> while the server is awake, even if nobody is watching. On the
+> free tier the server sleeps when idle, so the match pauses and
+> resumes when someone visits — I will explain that honestly. Please watch the score — it changes by itself.
 > Fans can watch the match, predict the next over, chat safely, and
 > ask AI questions. One rule is very important in this project: the
 > database is the truth. The AI never creates the score."
@@ -198,8 +201,10 @@ read code line by line; point at names.
 Show: `tests/` folder, then `/admin` with real numbers. Terminal
 commands are optional; only run them if asked and time allows.
 
-> "The project has 170 automated tests in 17 files, and all 170
-> passed on my laptop. They cover the simulator, predictions,
+> "The project has 210 automated tests in 21 files from Phase 9,
+> and all 210 passed on my laptop. A final hardening pass adds
+> more tests for commentary validation, connection limits, the
+> load script and PWA precache." They cover the simulator, predictions,
 > WebSocket replay, chat moderation, Ask, AI commentary validation,
 > auth, and the database migrations. The AI tests use a mock model,
 > so they prove our pipeline and safety checks; the live AI was
@@ -251,7 +256,7 @@ point at the function name, explain one sentence, move on.
 | Home, live score | `/` | `client/src/pages/HomePage.tsx`, `client/src/hooks/useLiveMatch.ts` | `HomePage`, `useLiveMatch` |
 | Live match feed | `/match/demo` | `client/src/pages/MatchPage.tsx`, `client/src/lib/liveFeed.ts` | `MatchPage`, `LiveFeedTracker`, `mergeCommentaryHistory`, `applyCommentaryUpdate` |
 | Scorecard | `/match/demo` scorecard section; `GET /api/matches/demo/scorecard` | `client/src/components/ScorePanel.tsx`, `server/src/simulator/scorecard.ts`, `server/src/routes/matches.ts` | `InningsTables`, `buildInningsScorecard` |
-| Simulator ball | background, every 2.5 s | `server/src/simulator/loop.ts`, `server/src/simulator/tick.ts`, `server/src/simulator/engine.ts` | `createSimulatorLoop`, `createSimulatorService`, `tickAndPublish`, `prepareForDelivery`, `applyDelivery`, `randomOutcome` |
+| Simulator ball | background, scheduled every 2.5 s while awake | `server/src/simulator/loop.ts`, `server/src/simulator/tick.ts`, `server/src/simulator/engine.ts` | `createSimulatorLoop`, `createSimulatorService`, `tickAndPublish`, `prepareForDelivery`, `applyDelivery`, `randomOutcome` |
 | Template commentary | ball feed, Template label | `server/src/simulator/commentary.ts` | `templateCommentary` |
 | AI commentary | ball feed, AI label | `server/src/ai/commentary.ts`, `server/src/ai/gemini.ts` | `createCommentaryWorker`, `createGeminiCommentaryGenerator`, `parseCommentaryBatch`, `validateCommentaryLine`, `allowedNumbers`, `shouldFlushBatch` |
 | Prediction | prediction panel; `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions/window` | `client/src/components/PredictionPanel.tsx`, `server/src/predictions/predictions.ts`, `server/src/routes/matches.ts` | `PredictionPanel`, `immediatePredictionWindow`, `bucketForRuns`, `pointsFor`, `settleOverWithinTx`, `settleInningsEndWithinTx`, `createPredictionRepository` |
@@ -281,7 +286,7 @@ npm run smoke -- https://krikbuzz-live-30t5.onrender.com
 npm run load:test -- https://krikbuzz-live-30t5.onrender.com --clients 50 --balls 5
 ```
 
-- `npm test` runs the Vitest suite in `tests/` (170 tests, 17 files).
+- `npm test` runs the Vitest suite in `tests/` (252 tests, 21 files in this copy; 210/210 Phase 9 suite passed on the laptop).
 - `npm run typecheck` type-checks server and client TypeScript.
 - `npm run build` builds the server and the Vite client.
 - `npm run smoke` (`scripts/smoke.mjs`) is read-only: health, matches,
@@ -445,9 +450,12 @@ No, it is simulated. Fictional teams, our own simulator
 labels it simulated.
 
 **Q3. Why one ball every 2.5 seconds?**
-The brief needs a ball at least every 3 seconds. 2.5 seconds keeps
-the demo always moving and gives 34,560 balls per day, which is also
-why AI commentary must be batched.
+The brief needs a ball at least every 3 seconds. A scheduled
+2.5-second interval keeps the demo moving while the server is
+awake; a full awake day would be 34,560 balls, which is also why
+AI commentary must be batched. It is a target cadence, not an
+exact guarantee — database latency can shift a tick, and free-tier
+sleep pauses the match until the next visit.
 
 **Q4. What is your tech stack?**
 React + Vite + TypeScript + Tailwind on the client; Node + Express +
@@ -517,9 +525,10 @@ settlement uses actual runs (`settleInningsEndWithinTx`); an over
 that never starts is void with 0.
 
 **Q16. What happens when the match ends?**
-The simulator starts the next game automatically, so the demo is
-always live. Admin controls cannot stop the always-live demo unless
-`ALLOW_SIMULATOR_PAUSE` is deliberately enabled outside evaluation.
+The simulator starts the next game automatically while the server
+is awake. There is no admin pause control; but "no pause" is not
+guaranteed 24/7 — free-tier sleep pauses the match and it resumes
+from persisted state on wake.
 
 **Q17. How does chat moderation work, step by step?**
 Rate limit (5 messages/10 s, else 429) → blocked-word list (422) →
@@ -558,8 +567,11 @@ quota. 72-ball batches are about 480 calls/day with roughly a
 label says which is which.
 
 **Q23. What was AI coverage?**
-95% on the Admin page on 2026-12-22. It is a dated measurement; the
-live Admin number is whatever it shows today.
+95% on the Admin page on 2026-12-22. It is a dated measurement of
+how many lines are AI-labelled versus template — coverage, not
+factual accuracy. Accuracy is guarded by field-specific validation
+of each AI line against that ball's facts, with template fallback.
+The live Admin number is whatever it shows today.
 
 **Q24. How does Ask the Match avoid invented numbers?**
 The LLM only classifies the question into an allowed intent
@@ -638,7 +650,7 @@ client error does not crash the process. A failed tick does not
 broadcast a ball that was not saved — save first, broadcast second.
 
 **Q38. How many tests, and what do they prove?**
-170 tests in 17 files, all passing on the laptop. Database tests run
+210 Phase 9 tests in 21 files passed on the laptop; the final hardening copy has 252. Database tests run
 the real migration SQL on in-memory Postgres; WebSocket tests use
 real clients for replay/order/heartbeat; prediction, chat, Ask, and
 commentary tests cover the safety rules. AI tests mock the model —
@@ -732,8 +744,9 @@ is hidden.
 Say this when they ask "explain your architecture" and you need one
 clean pass without opening code.
 
-> "There are three moving parts. First, the simulator: every 2.5
-> seconds it creates one delivery inside a database transaction. It
+> "There are three moving parts. First, the simulator: about
+> every 2.5 seconds while awake it creates one delivery inside a
+> database transaction. It
 > locks the `simulator_state` row, checks it still holds the lease,
 > applies the cricket rules, inserts the ball with its `seq`, inserts
 > a commentary job, and updates the state — all or nothing. Only
@@ -761,7 +774,7 @@ Tables worth naming (all in `migrations/001_init.sql`, plus
    `tests/chat.test.ts` (moderation), `tests/ask.test.ts` (refusal),
    `tests/ai-commentary.test.ts` (validation),
    `tests/database.test.ts` (real migration SQL).
-2. Say: "170/170 passed on my laptop." If asked to run them, run
+2. Say: "210/210 Phase 9 tests passed on my laptop." If asked to run them, run
    `npm test` and let it finish; do not talk over a running suite.
 3. Show `scripts/smoke.mjs` and `scripts/load-test.mjs` briefly:
    read-only, safe against production, no writes, no simulate calls.
@@ -849,10 +862,14 @@ yourself starting one, stop and use the honest version.
   from 22 Dec 2026; scores move as the simulator runs.
 - ❌ "Real teams / real match data / external API." → ✅ Fictional
   teams, own simulator, labelled simulated.
-- ❌ "Background push / Redis." → ✅ Not built. Phase 9 bonus (summary, PWA/offline, security events, Voice Ask, foreground wicket alerts) is built in the working copy; claim it live only after laptop verification + push + deploy. Wicket alerts are foreground-only — a closed app gets nothing.
-- ❌ "The AI summary is live / always AI-written." → ✅ Bonus built;
-  claim live only after laptop verification + deploy, and the
+- ❌ "Background push / Redis." → ✅ Not built. Phase 9 bonus (summary, PWA/offline, security events, Voice Ask, foreground wicket alerts) is live since 22 Dec 2026. Wicket alerts are foreground-only — a closed app gets nothing.
+- ❌ "The AI summary is always AI-written." → ✅ It is live, and the
   panel label (AI or Template) is the truth on screen.
+- ❌ "The match runs 24/7, a ball exactly every 2.5 seconds." →
+  ✅ Scheduled about every 2.5 seconds while the server is awake;
+  free-tier sleep pauses it, resume is from persisted state.
+- ❌ "95% AI coverage means 95% accurate." → ✅ Coverage counts
+  AI-labelled lines; accuracy is guarded by validation + fallback.
 - ❌ "I built everything alone without AI." → ✅ AI assistance was
   allowed and is logged in the README; phases were tested on the
   laptop before pushing, and the code can be explained.
@@ -866,13 +883,14 @@ yourself starting one, stop and use the honest version.
 - [ ] Fan login ready; admin tab ready; no secrets on screen
 - [ ] Tabs in order: Home, Live Match, Leaderboard, Admin, repo
 - [ ] One prediction bucket decided; Ask questions decided
-- [ ] Verified facts memorised: 170/170 tests, smoke 12/12,
-      load 250/250 (p95 322, max 324, atOrOver1000 0, PASS),
-      AI coverage 95% on 2026-12-22
+- [ ] Verified facts memorised: 210/210 Phase 9 tests on laptop,
+      smoke 12/12, load 250/250 historical 22 Dec run (p95 322,
+      max 324, atOrOver1000 0, PASS, previous script version),
+      AI coverage 95% on 2026-12-22 (coverage, not accuracy)
 - [ ] Limitations ready to say yourself, without being asked
 
 
-## Phase 9 bonus demo + Q&A (only after laptop verification + deploy)
+## Phase 9 bonus demo + Q&A (live since 22 Dec 2026)
 
 Demo order and script: `BONUS_FEATURES.md` (2-minute plan).
 Likely questions:

@@ -79,7 +79,12 @@ resources (no WAF/CDN on the free tier).
   usb=()` (microphone self is for Voice Ask, user-tapped only),
   HSTS in production only.
 - Service worker caches static assets only (allowlist); `/api/`,
-  authenticated and non-GET requests are never cached.
+  authenticated and non-GET requests are never cached. Build-time
+  precache: the Vite build injects the hashed JS/CSS bundle names
+  and a content-derived cache version into `dist/sw.js`, so the
+  exact bundles are precached on install (offline reload works
+  after the first online visit) and each deploy's cache replaces
+  the previous one on activate.
 
 ### WebSocket
 - Replay integrity: monotonic `seq`, gap-safe reconnect, dedupe.
@@ -87,17 +92,31 @@ resources (no WAF/CDN on the free tier).
   same-origin; no-Origin non-browser clients allowed because the
   feed is public read-only), `maxPayload` 16 KB on client frames,
   per-IP connection cap (default 60, so the 50-client load test
-  from one IP still passes), unexpected client messages counted
-  and ignored, heartbeat + dead-client cleanup, slow-client
-  backpressure policy.
+  from one IP still passes) and total cap (default 200),
+  unexpected client messages counted and ignored, heartbeat +
+  dead-client cleanup, slow-client backpressure policy.
+- Connection slots are reserved synchronously before any async
+  database lookup and released idempotently on failure or
+  disconnect, so concurrent upgrades cannot race past the caps.
+  `X-Forwarded-For` is honoured only in production (one trusted
+  Render proxy hop, matching Express `trust proxy: 1`) and only
+  its last entry — the address the proxy appended — is used;
+  client-supplied earlier entries are never trusted, and outside
+  production the header is ignored entirely, so it cannot be
+  spoofed to evade the per-IP cap.
 
 ### AI
 - Scores/statistics are always computed from the database; the
   LLM only rewords supplied facts (commentary, innings summary)
   or classifies Ask intent from an allowlist. Output is
-  structured (JSON schema) and validated: numbers and player
-  names must already exist in the facts, else the whole output
-  is rejected to a labelled template.
+  structured (JSON schema) and validated field-by-field: a
+  number must match the exact fact its context claims (score,
+  wickets, runs, over), player roles must be correct, invented
+  players and unsupported claim categories (partnership, run
+  rate, speed, milestone, shot/fielding detail, dismissal type…)
+  are rejected, else the labelled template stays. Note the Admin
+  "AI coverage" percentage only counts AI-labelled vs template
+  lines; it is not a factual-accuracy score.
 - Ask never runs LLM-written SQL; answers are deterministic
   queries. Prompt-injection/secret requests are refused.
 - Chat moderation fails closed: no key / provider error → 503,

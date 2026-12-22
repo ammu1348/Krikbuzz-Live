@@ -11,22 +11,27 @@ real fixture and uses no external cricket API.
 >
 > **GitHub: https://github.com/ammu1348/Krikbuzz-Live**
 >
-> Status: **Phases 0–8 complete and pushed** (plan/contract, auth,
-> live match simulator with deterministic scorecard, native
+> Status: **Phases 0–9 complete, pushed and deployed** (plan/contract,
+> auth, live match simulator with deterministic scorecard, native
 > WebSocket broadcast with reconnect replay, predictions with a
 > live leaderboard, fan chat with AI moderation, grounded AI
 > commentary and Ask the Match, premium five-page UI with admin
-> metrics, production deployment on Render). **Phase 9 bonus
-> (9A AI innings summary, 9B PWA/offline scorecard, 9C security
+> metrics, production deployment on Render, and the Phase 9 bonus:
+> 9A AI innings summary, 9B PWA/offline scorecard, 9C security
 > hardening + Admin security events, 9D Voice Ask, 9E foreground
-> wicket notifications) is built in this working copy but laptop
-> verification and deployment are pending** — it is not live yet
-> and not claimed as deployed. Redis pub/sub and background push
-> are deliberately not built. See `BONUS_FEATURES.md`,
-> `SECURITY.md` and `PHASE9_TEST_REPORT.md`. **Phase 10 (documentation,
-> walkthrough preparation and submission) is in progress** — this
-> README is part of it, so do not read it as a finished-submission
-> claim.
+> wicket notifications). Phase 9 was laptop-verified, pushed
+> (commit `21da4ab`) and manually deployed on 22 Dec 2026, with the
+> deployed smoke test passing 12/12 afterwards. A final
+> stability/security hardening pass (field-specific commentary
+> validation, load-test measurement accuracy, WebSocket
+> connection-limit race fix, PWA precache of hashed build assets)
+> is in this working copy and is **not yet pushed or deployed** —
+> the live site still runs `21da4ab` until it is. Redis pub/sub
+> and background push are deliberately not built. See
+> `BONUS_FEATURES.md`, `SECURITY.md` and `PHASE9_TEST_REPORT.md`.
+> **Phase 10 (documentation, walkthrough preparation and
+> submission) is in progress** — this README is part of it, so do
+> not read it as a finished-submission claim.
 
 ## Live demo
 
@@ -47,10 +52,11 @@ never merged into one number.
 
 | Where | What was run | Result |
 |---|---|---|
-| Local (participant's laptop) | `npm test` (Vitest, 17 files; DB tests on in-memory Postgres, AI tests with a mock LLM) | **170/170 tests passed** (22 Dec 2026), plus clean typecheck and production build |
+| Local (participant's laptop) | `npm test` (Vitest, 21 files; DB tests on in-memory Postgres, AI tests with a mock LLM) | **210/210 tests passed** (22 Dec 2026, Phase 9), plus clean typecheck, production build and `npm audit` 0 vulnerabilities |
+| Local (final hardening working copy) | `npx vitest run --maxWorkers=2` | **252/252 tests passed, 21 files**, clean typecheck and production build (not yet laptop-verified, pushed or deployed) |
 | Deployed (live Render URL, 22 Dec 2026) | `npm run smoke -- https://krikbuzz-live-30t5.onrender.com` | **12/12 checks passed** |
 | Deployed (live Render URL, 22 Dec 2026) | `npm run load:test -- https://krikbuzz-live-30t5.onrender.com` (50 WebSocket clients × 5 balls) | **250/250 deliveries, missed 0, duplicates 0, disordered 0, reconnect replay exact**; latency p50 **-186 ms**, p95 **322 ms**, max **324 ms**, atOrOver1000 **0** — **LOAD TEST PASS under the max < 1000 ms criterion** |
-| Deployed (live Admin page, 22 Dec 2026) | Admin metrics read in the browser | AI commentary coverage **95%** at that moment (a point-in-time count, not a guarantee — it moves as new template lines arrive and batches apply) |
+| Deployed (live Admin page, 22 Dec 2026) | Admin metrics read in the browser | AI commentary coverage **95%** at that moment (a point-in-time count of AI-labelled vs template lines — coverage is NOT factual accuracy; it moves as new template lines arrive and batches apply) |
 
 Latency honesty: load-test latency is client receive time minus
 the ball's stored `createdAt`, so it includes client/server clock
@@ -71,13 +77,13 @@ replayed 6494, 6495). See "Tests" below.
 | Requirement | How Krikbuzz Live meets it |
 |---|---|
 | Auth + roles | JWT Bearer + bcrypt, fan signup, server-enforced admin role |
-| Live simulated feed | Deterministic simulator, one ball every 2.5s, looping games, persisted before broadcast |
+| Live simulated feed | Deterministic simulator scheduled for one ball every 2.5s while the server is awake (free-tier sleep pauses it — see Limitations), looping games, persisted before broadcast |
 | Realtime + replay | Native WebSocket rooms, monotonic `seq`, `since=` replay, gap recovery, heartbeat, backoff |
 | Predictions + leaderboard | Immediate-over buckets, first-delivery lock in a DB transaction, 10/3/0 settlement, live leaderboard |
 | Fan chat | Authenticated, persistent, 5 msgs/10s, word-list + LLM moderation, fail-closed |
 | AI commentary + Ask | Grounded, validated, labelled AI/Template lines; Ask classifies intent only, numbers from the DB |
 | Admin | Real metrics only (balls, games, connected fans, AI coverage, job counts); simulate-one-ball, no pause |
-| Engineering | 170 automated tests (170/170 on the participant's laptop), SQL migrations, smoke + 50-client load scripts, deployed on Render + Neon |
+| Engineering | 252 automated tests in this working copy (210/210 Phase 9 suite passed on the participant's laptop), SQL migrations, smoke + 50-client load scripts, deployed on Render + Neon |
 
 ## Screenshots
 
@@ -154,9 +160,9 @@ Authoritative list: `.env.example` (local) and `render.yaml`
 | `COMMENTARY_MAX_WAIT_MS` | no (default 180000) | Max wait before a commentary batch flushes |
 | `COMMENTARY_POLL_MS` | no (default 5000) | Commentary worker poll interval |
 | `COMMENTARY_MODEL` | no | Optional commentary-only model override (empty = `LLM_MODEL`) |
-| `SIMULATOR_INTERVAL_MS` | no (default 2500) | One ball every 2.5 s = 34,560 balls/day |
+| `SIMULATOR_INTERVAL_MS` | no (default 2500) | Scheduled interval; at 2.5 s/ball a full awake day would be 34,560 balls (free-tier sleep pauses the simulator, so real daily counts are lower) |
 | `SIMULATOR_ENABLED` | no (default `true`) | `false` is only for tests/local debugging; keep `true` for the live demo |
-| `ALLOW_SIMULATOR_PAUSE` | no (default `false`) | Admin pause stays disabled so the always-live demo cannot be stopped accidentally during evaluation |
+| `ALLOW_SIMULATOR_PAUSE` | no (default `false`) | There is no admin pause control, so the demo cannot be stopped accidentally during evaluation (free-tier sleep can still pause it — see Limitations) |
 
 ## API contract
 
@@ -283,7 +289,7 @@ line (`commentary_source = 'template'`, labelled "Template" in the
 UI) plus a pending `commentary_jobs` row, in the tick transaction —
 the live feed never waits for an LLM, watched or unwatched. An async
 worker then generates AI lines in batches. Quota honesty: one ball
-every 2.5s is 34,560 balls/day, so one LLM call per ball is
+a ball every 2.5s while awake is up to 34,560 balls/day, so one LLM call per ball is
 impossible on a free tier. The default batch is 72 balls or 3
 minutes (`COMMENTARY_BATCH_SIZE` / `COMMENTARY_MAX_WAIT_MS`), about
 480 calls/day with up to ~3 minutes delay before a line upgrades
@@ -325,7 +331,7 @@ Ask can answer.
 Commentary visibility (Step 7B root-cause fix): screenshots showed
 Template on every visible delivery even while server logs showed
 batches applying. Two causes were proven in code. (1) The visible
-window was smaller than one batch: at one ball per 2.5s a 72-ball
+window was smaller than one batch: at a scheduled one ball per 2.5s a 72-ball
 batch flushes when its oldest ball is ~180s old, plus poll/LLM
 time and 30s/60s retry backoff — but the list kept only 60
 deliveries (150s), so AI replacements landed on balls that had
@@ -410,7 +416,7 @@ Honest limits: the router knows exactly the five pages above (any
 other path shows a not-found page); theme choice is per-browser;
 admin metrics are counts at request time, not a live stream.
 
-## Bonus: Phase 9 (9A–9E — laptop verification pending)
+## Bonus: Phase 9 (9A–9E — live since 22 Dec 2026)
 
 For the latest **completed** innings, the Scorecard tab shows an
 "Innings summary" panel with exactly three highlights. Facts are
@@ -433,9 +439,9 @@ single-flight) and never runs inside the simulator tick, so it
 cannot block the live feed. Until an innings completes the endpoint
 returns `{summary: null}` and the panel shows an honest empty state.
 
-Honest status: built and unit-tested with a mock LLM in the
-development environment; **laptop verification, push and deployment
-are still pending**, so this is not claimed live. The full Phase 9
+Honest status: laptop-verified, pushed (`21da4ab`) and deployed
+on 22 Dec 2026; the live summary API was checked returning a real
+innings summary after deployment. The full Phase 9
 set (PWA/offline, security hardening, Voice Ask, foreground wicket
 notifications) is described in `BONUS_FEATURES.md`; Redis pub/sub
 and background push remain not done and unclaimed.
@@ -454,7 +460,7 @@ Full detail and demo plan: `BONUS_FEATURES.md`; test evidence:
 Local commands (from `package.json`):
 
 ```bash
-npm test            # Vitest suite — 170/170 passed on the participant's laptop (pre-Phase-9); Phase 9 suite is 210 tests, laptop run pending
+npm test            # Vitest suite — 210/210 (Phase 9) passed on the participant's laptop; this hardening copy is 252 tests
 npm run typecheck   # server + client TypeScript, no emit
 npm run build       # server tsc + Vite production build
 ```
@@ -481,13 +487,21 @@ receive exactly the missed seqs in order).
 replay. (The previous criterion was p95 < 1000 ms, which can hide
 slow tail deliveries; max + over-1s count cannot.)
 
-**Status of the evidence:** the deployed rerun on 22 Dec 2026
-under the new max-latency criterion passed (250/250,
+**Status of the evidence (historical):** the deployed rerun on
+22 Dec 2026 under the new max-latency criterion passed (250/250,
 missed/duplicates/disordered 0, p50 -186 ms, p95 322 ms,
 max 324 ms including clock skew, atOrOver1000 0, reconnect replay
 exact for seq 6494, 6495; `LOAD TEST PASS`). An earlier same-day
 run under the old p95 criterion recorded p50 -209 ms, p95 860 ms,
-max 861 ms. Local and deployed results are
+max 861 ms. Those runs used the previous version of the load
+script; the script has since been made stricter (initial replay
+completed before measuring, expected sequences cross-checked
+against the REST balls endpoint, unexpected/extra deliveries fail
+instead of being filtered out), so the 22 Dec numbers are
+historical evidence for the deployed build at that time, not a
+current verification of this working copy. Rerun
+`npm run load:test` after deploying this copy and record the new
+numbers with their date. Local and deployed results are
 listed separately in "Verification — local vs deployed" near the
 top; the local 50-client test below (pg-mem/loopback, max 34.7 ms)
 is a different measurement from the deployed one and neither
@@ -511,8 +525,8 @@ near the top of this README (smoke 12/12; load 250/250 with
 p50 -186ms / p95 322ms / max 324ms including clock skew,
 atOrOver1000 0, exact replay, LOAD TEST PASS under the
 max-latency criterion; Admin AI coverage 95% that day).
-The full suite is 170 tests across 17 files (`npm test`),
-**170/170 passed on the participant's laptop on 22 Dec 2026**, with
+The Phase 9 suite was 210 tests across 21 files; this final hardening copy is 252 tests across 21 files (`npm test`),
+**210/210 (Phase 9 suite) passed on the participant's laptop on 22 Dec 2026**, with
 clean typecheck and production build; Phase 7/8 add
 admin-metrics, client-UI and production tests (SPA fallback vs JSON
 404, cache headers, env validation, migrations path). Phase 3 v2 also tests the balls endpoint
@@ -565,7 +579,7 @@ was never copied — every number shown comes from the real APIs).
 Runtime AI is separate from development AI: the live app calls
 Gemini for chat moderation, batched commentary and Ask intent
 classification, with the deterministic fallbacks documented above.
-Each phase (0–8) was run and verified on the participant's laptop
+Each phase (0–9) was run and verified on the participant's laptop
 (automated tests, typecheck, production build, browser checks)
 before being committed and pushed, and deployed behaviour was
 verified against the live URL (smoke + load scripts above, with
@@ -573,9 +587,10 @@ local vs deployed evidence kept separate). Automated AI tests use
 a mock LLM; live Gemini behaviour was verified separately in the
 browser/Admin (AI-labelled commentary, moderation block/approve,
 Ask answers and refusals; Admin AI coverage 95% on 22 Dec 2026).
-Phase 9 bonus (AI innings summary) was built after Phases 0-8;
-its laptop verification/deployment are pending and nothing here
-claims it live. Phase 10 (docs/walkthrough/submission) is in
+Phase 9 bonus was built after Phases 0–8, laptop-verified,
+pushed and deployed on 22 Dec 2026. A final stability/security
+hardening pass after that is in this working copy only (not yet
+pushed/deployed). Phase 10 (docs/walkthrough/submission) is in
 progress.
 The participant can explain the submitted code in the technical
 walkthrough.
@@ -594,14 +609,19 @@ walkthrough.
   (`commentary_source = 'template'`) that only restates ball facts, plus a
   pending `commentary_jobs` row; the Phase 6 worker replaces it with a
   validated AI line in batches (see above).
-- `SIMULATOR_ENABLED=false` exists only for tests/local debugging; the
-  live demo always runs. There is no pause endpoint.
+- `SIMULATOR_ENABLED=false` exists only for tests/local debugging.
+  While the server process is awake the simulator keeps ticking on
+  its schedule; on the free tier the process sleeps after idle
+  traffic, which pauses the match (no balls are generated while
+  asleep, and play resumes from persisted state on wake). There is
+  no pause endpoint and no guaranteed 24/7 uptime.
 
 ## Limitations
 
-- Phase 9 bonus (9A–9E): laptop verification and deployment
-  pending (not live yet); Redis pub/sub and background push not
-  done. Wicket notifications are foreground-only; offline mode
+- Phase 9 bonus (9A–9E) is live (deployed 22 Dec 2026); Redis
+  pub/sub and background push not done. The final hardening pass
+  in this copy is not yet pushed/deployed, so the live site does
+  not have it yet. Wicket notifications are foreground-only; offline mode
   shows the last public scorecard, labelled with its save time.
   Phase 10 (documentation,
   walkthrough preparation, submission) is in progress. Genuine
@@ -626,8 +646,7 @@ walkthrough.
   `SKIP LOCKED` job claiming prevent double-generation if a second
   instance appears, but cross-instance fan-out (Redis pub/sub),
   shared rate limiting are documented scaling paths, not
-  implemented or claimed. (PWA/offline and Voice Ask are Phase 9
-  bonus, pending laptop verification/deployment.)
+  implemented or claimed.
 - AI commentary delay is the batching trade-off above (~3 minutes at
   defaults); on free quota, moderation/Ask/commentary compete for the
   same daily calls, and exhausted quota leaves labelled template

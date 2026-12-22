@@ -21,7 +21,7 @@ flowchart LR
         Static["Express static + SPA fallback<br/>built frontend, same origin"]
         REST["Express REST API<br/>auth · matches · predictions<br/>chat · Ask · admin metrics"]
         Hub["Native ws hub<br/>per-match rooms in memory<br/>replay + live broadcast"]
-        Sim["Simulator loop (2.5s) + tick<br/>tickAndPublish mutex"]
+        Sim["Simulator loop (scheduled 2.5s while awake) + tick<br/>tickAndPublish mutex"]
         Worker["AI commentary worker<br/>poll 5s, batch 72 / 180s"]
         AISvc["Chat moderation + Ask<br/>shared Gemini JSON client"]
     end
@@ -129,7 +129,11 @@ erDiagram
 
 ## Simulator and scorecard (Phase 2 — verified on laptop, pushed)
 
-Every 2.5 seconds (`SIMULATOR_INTERVAL_MS`) the auto simulator ticks,
+While the server process is awake, the auto simulator ticks on a
+scheduled 2.5-second interval (`SIMULATOR_INTERVAL_MS`) — a target
+cadence, not an exact guarantee: tick work, database latency and
+free-tier sleep (which pauses the match entirely) can delay or
+pause deliveries,
 whether or not any client is connected, and ticks never overlap. One
 tick is one transaction: lock the `simulator_state` row
 (`SELECT ... FOR UPDATE`), check the lease (another live instance owns
@@ -151,7 +155,7 @@ exactly one ball and cannot pause the demo.
 
 ```mermaid
 sequenceDiagram
-    participant Loop as Simulator loop 2.5s / admin simulate
+    participant Loop as Simulator loop (scheduled 2.5s) / admin simulate
     participant Mutex as tickAndPublish mutex
     participant Tick as Simulator tick
     participant DB as PostgreSQL
@@ -454,7 +458,7 @@ stores a labelled template line and a pending `commentary_jobs` row
 per ball, so the feed never waits. The worker polls (default 5s,
 `COMMENTARY_POLL_MS`), single-flight, and flushes a batch when it is
 full or the oldest ready job has waited long enough. Quota math:
-34,560 balls/day at 2.5s/ball; default batch 72 or 180s
+up to 34,560 balls/day if awake all day at 2.5s/ball (free-tier sleep lowers this); default batch 72 or 180s
 (`COMMENTARY_BATCH_SIZE` / `COMMENTARY_MAX_WAIT_MS`) is ~480 LLM
 calls/day with up to ~3 minutes Template->AI delay. Lower values
 trade quota for speed in a demo. Chat moderation and Ask share the
@@ -592,7 +596,7 @@ so replacements applied while disconnected still upgrade labels. The admin
 page also exposes the Phase 2 simulate-one-ball endpoint; there is
 no pause/stop control anywhere in the UI.
 
-## Safety: always-live demo
+## Safety: no admin pause (not a 24/7 guarantee)
 
 Admin simulation can add exactly one delivery
 (`POST /api/matches/:id/simulate`, admin only) but there is no pause
@@ -600,6 +604,9 @@ or stop endpoint or UI control at all. `ALLOW_SIMULATOR_PAUSE`
 (default `false`) is only reported as `pauseAllowed` by
 `GET /api/admin/status`; setting it does not implement a pause.
 `SIMULATOR_ENABLED=false` exists only for tests/local debugging.
+"No pause" does not mean guaranteed 24/7: on the free tier the
+process sleeps after idle traffic and the match pauses until the
+next visit wakes it.
 
 ## Deployment and scaling (Phase 8 — live since 22 Dec 2026)
 
@@ -610,12 +617,24 @@ to date, admin ready, `apiKeyConfigured=yes`, simulator live;
 `npm run smoke` passed 12/12 against the live URL; the 50-client
 `npm run load:test` delivered 250/250 balls (missed 0, duplicates 0,
 disordered 0, p95 860ms including client/server clock skew) with
-exact reconnect replay; Admin showed 95% AI commentary coverage at
-that check. Two deploy bugs were found and fixed in the open:
+exact reconnect replay; a same-day rerun under the tightened
+max-latency criterion recorded max 324ms. Those are historical
+results for the build deployed then, measured with the previous
+load-script version; the script is now stricter (replay completed
+before measuring, REST cross-check of expected sequences, extras
+fail), so rerun it after deploying this copy for current evidence.
+Admin showed 95% AI commentary coverage at that check — coverage
+counts AI-labelled vs template lines; it is not a factual-accuracy
+measure. Accuracy is guarded separately by field-specific
+validation of every AI line against that ball's facts (numbers
+must match the field their context claims; invented players and
+unsupported claim categories are rejected and the labelled
+template stays). Two deploy bugs were found and fixed in the open:
 Render's production `npm ci` skipping devDependencies (build command
 is now `npm ci --include=dev && npm run build`) and the server
-looking for the frontend in `client/dist` instead of the root `dist`
-folder Vite actually writes (regression tests added).
+looking for the frontend in the wrong `dist` folder (the server
+now checks both the root `dist` and `client/dist`, where Vite
+actually writes with `root: "client"`; regression tests added).
 
 One Render web service (Singapore, `render.yaml` blueprint) plus Neon
 PostgreSQL (Singapore). The single Node process serves the REST API,
@@ -669,7 +688,7 @@ queries. The first bottleneck at very large fan counts would be
 WebSocket fan-out bandwidth, not the database.
 
 
-## AI innings summary (Phase 9 bonus — laptop verification pending)
+## AI innings summary (Phase 9 bonus — live since 22 Dec 2026)
 
 Latest completed innings only, exactly three highlights, grounded
 the same way as commentary:
@@ -710,22 +729,26 @@ flowchart TD
   the simulator tick, so bonus work cannot block or break the live
   feed, predictions, chat, Ask, or commentary. All mandatory API
   contracts are unchanged; this is one additional public endpoint.
-- Status: built + mock-LLM unit tests in the development
-  environment; laptop verification, push and deployment pending.
-  Not claimed live. Redis/PWA/push bonus items are not built.
+- Status: laptop-verified, pushed (`21da4ab`) and deployed
+  22 Dec 2026; live summary API checked after deploy. Redis and
+  background push are not built.
 
 
-## Phase 9 bonus architecture (pending laptop verification/deploy)
+## Phase 9 bonus architecture (live since 22 Dec 2026)
 - 9A summary: facts from persisted balls → structured LLM reword
   → per-highlight validation → persisted per game+innings →
   async on innings end + WebSocket `{type:"summary"}` broadcast;
   template fallback labelled.
 - 9B PWA: static-only allowlist service worker (never `/api/` or
   authenticated responses), versioned caches, last public
-  scorecard in localStorage with Offline label + timestamp.
+  scorecard in localStorage with Offline label + timestamp. Final
+  hardening: hashed JS/CSS precached at install via build-time
+  injection with a content-derived cache version.
 - 9C security: see `SECURITY.md` (login lockout, WS origin/
   payload/per-IP caps, header policy, counts-only security
-  counters in Admin).
+  counters in Admin). Final hardening: WS slots reserved
+  synchronously before async lookup; `X-Forwarded-For` trusted
+  only in production, last entry only.
 - 9D Voice Ask: browser SpeechRecognition → editable transcript
   → existing grounded Ask API. 9E wicket alerts: foreground
   Notification API + toast, deduped by seq across replay; no

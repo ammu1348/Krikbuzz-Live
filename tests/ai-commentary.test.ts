@@ -211,6 +211,167 @@ describe("grounded line validation (pure)", () => {
   });
 });
 
+// Fix 1 regression tests: validation is field-specific. A number
+// that merely exists somewhere in the facts must not pass in the
+// wrong context (score as wickets, over as runs, ...), roles must
+// be right, invented players and unsupported claims are rejected,
+// and genuinely grounded lines still pass. Base facts: score 42/1,
+// over 3 (1-based), oversAfter 2.2, 4 runs off the bat.
+describe("field-specific grounded validation (fix 1)", () => {
+  const facts: BallFacts = {
+    seq: 10, matchId: "demo", innings: 1, over: 3, deliveryNoInOver: 2,
+    batterName: "Aarav Vale", nonStrikerName: "Rohan Crest",
+    bowlerName: "Omkar Reef", dismissedName: null,
+    runsBat: 4, extrasType: null, extrasRuns: 0, totalRuns: 4,
+    isLegal: true, isWicket: false, scoreAfter: 42, wicketsAfter: 1,
+    oversAfter: "2.2", outcome: "four"
+  };
+  const allNames = ["Aarav Vale", "Rohan Crest", "Omkar Reef", "Milan Cross"];
+  const wicketFacts: BallFacts = {
+    ...facts, runsBat: 0, totalRuns: 0, isWicket: true,
+    wicketsAfter: 2, dismissedName: "Aarav Vale", outcome: "wicket"
+  };
+
+  it("positive controls: grounded lines in each recognised context pass", () => {
+    const lines = [
+      "Omkar Reef to Aarav Vale in over 3, FOUR runs. Score 42/1 after 2.2 overs.",
+      "Omkar Reef to Aarav Vale, worked away for 4 runs. Score 42 for 1, one wicket down.",
+      "First innings, third over: Omkar Reef to Aarav Vale, FOUR runs. Score 42/1.",
+      "Omkar Reef concedes 4 runs as Aarav Vale finds the boundary. Score 42/1.",
+      "Omkar Reef to Aarav Vale, FOUR runs, no wicket falls. Score 42/1."
+    ];
+    for (const line of lines) {
+      expect(validateCommentaryLine(facts, line, allNames).ok, line).toBe(true);
+    }
+    // Wicket / wide / dot / no-ball / six outcomes in their own facts.
+    expect(validateCommentaryLine(wicketFacts,
+      "Omkar Reef dismisses Aarav Vale, second wicket falls. Score 42/2 after 2.2 overs.",
+      allNames).ok).toBe(true);
+    expect(validateCommentaryLine(
+      { ...facts, runsBat: 0, totalRuns: 1, extrasType: "wide", extrasRuns: 1, scoreAfter: 43, outcome: "wide" },
+      "Omkar Reef to Aarav Vale, wide ball, 1 run. Score 43/1 after 2.2 overs.",
+      allNames).ok).toBe(true);
+    expect(validateCommentaryLine(
+      { ...facts, runsBat: 0, totalRuns: 0, outcome: "dot ball" },
+      "Omkar Reef to Aarav Vale, dot ball, no run. Score 42/1 after 2.2 overs.",
+      allNames).ok).toBe(true);
+    expect(validateCommentaryLine(
+      { ...facts, totalRuns: 5, extrasType: "no_ball", extrasRuns: 1, scoreAfter: 47, outcome: "no-ball" },
+      "Omkar Reef to Aarav Vale, no-ball, FOUR off the bat. Score 47/1 after 2.2 overs.",
+      allNames).ok).toBe(true);
+    expect(validateCommentaryLine(
+      { ...facts, runsBat: 6, totalRuns: 6, scoreAfter: 48, outcome: "six" },
+      "Omkar Reef to Aarav Vale, SIX runs over the rope. Score 48/1.",
+      allNames).ok).toBe(true);
+  });
+
+  it("rejects numbers used as the wrong field", () => {
+    const cases: Array<[string, string]> = [
+      // Score (42) claimed as wickets; wickets/score reversed.
+      ["Omkar Reef to Aarav Vale, FOUR runs, 42 wickets down. Score 42/1.", "wrong_field:wickets"],
+      ["Omkar Reef to Aarav Vale, FOUR runs. Score 1/42 after 2.2 overs.", "wrong_field:score"],
+      // Overs whole part (2) and over number (3) claimed as runs.
+      ["Omkar Reef to Aarav Vale, worked away for 2 runs. Score 42/1 after 2.2 overs.", "wrong_field:runs"],
+      ["Omkar Reef to Aarav Vale, worked away for 3 runs. Score 42/1 after 2.2 overs.", "wrong_field:runs"],
+      // Runs (4) claimed as wickets; score (42) claimed as runs.
+      ["Omkar Reef to Aarav Vale, FOUR runs, 4 wickets down. Score 42/1.", "wrong_field:wickets"],
+      ["Omkar Reef to Aarav Vale, that is 42 runs. Score 42/1 after 2.2 overs.", "wrong_field:runs"],
+      // Overs whole part claimed as the current over; wrong overs.
+      ["Omkar Reef to Aarav Vale in over 2, FOUR runs. Score 42/1 after 2.2 overs.", "wrong_field:over"],
+      ["Omkar Reef to Aarav Vale, FOUR runs. Score 42/1 after 3.3 overs.", "wrong_field:overs"],
+      ["Omkar Reef to Aarav Vale, FOUR runs. Score 42/1 after 2 overs.", "wrong_field:overs"],
+      // Bare numbers: even a real field value needs its context.
+      ["Omkar Reef to Aarav Vale, number 4, glorious shot here today.", "bare_number:4"],
+      ["Omkar Reef to Aarav Vale, number 87, glorious shot here today.", "invented_number:87"]
+    ];
+    for (const [line, reason] of cases) {
+      expect(validateCommentaryLine(facts, line, allNames), line)
+        .toMatchObject({ ok: false, reason });
+    }
+  });
+
+  it("rejects outcome words that do not match the delivery", () => {
+    const cases: Array<[string, string]> = [
+      ["Omkar Reef to Aarav Vale, SIX runs. Score 42/1 after 2.2 overs.", "wrong_field:runs"],
+      ["Omkar Reef to Aarav Vale, dot ball and FOUR runs. Score 42/1.", "wrong_outcome:dot"],
+      ["Omkar Reef to Aarav Vale, wide ball, FOUR runs. Score 42/1.", "wrong_outcome:wide"],
+      ["Omkar Reef to Aarav Vale, no-ball, FOUR runs. Score 42/1.", "wrong_outcome:no_ball"],
+      ["Omkar Reef to Aarav Vale, wicket falls, FOUR runs. Score 42/1.", "wrong_outcome:wicket"],
+      ["Aarav Vale is out, FOUR runs. Score 42/1 after 2.2 overs.", "wrong_outcome:dismissed_player"]
+    ];
+    for (const [line, reason] of cases) {
+      expect(validateCommentaryLine(facts, line, allNames), line)
+        .toMatchObject({ ok: false, reason });
+    }
+  });
+
+  it("rejects wrong roles and wrong dismissed player", () => {
+    // Bowler credited with batting runs (numbers themselves correct).
+    expect(validateCommentaryLine(facts,
+      "Omkar Reef smashes it for 4 runs. Score 42/1 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_role:batting" });
+    // Non-striker did not face the ball either.
+    expect(validateCommentaryLine(facts,
+      "Rohan Crest smashes it for 4 runs. Score 42/1 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_role:batting" });
+    // Batter credited with taking the wicket, on a real wicket ball.
+    expect(validateCommentaryLine(wicketFacts,
+      "Aarav Vale takes the wicket. Score 42/2 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_role:bowling" });
+    // Reversed delivery direction.
+    expect(validateCommentaryLine(facts,
+      "Aarav Vale to Omkar Reef, FOUR runs. Score 42/1 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_role:delivery" });
+    // Someone other than the dismissed player claimed out.
+    expect(validateCommentaryLine(wicketFacts,
+      "Rohan Crest is out. Score 42/2 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_outcome:dismissed_player" });
+  });
+
+  it("rejects invented players not in the known-player list", () => {
+    expect(validateCommentaryLine(facts,
+      "Zaid Khan smashes it for 4 runs. Score 42/1 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "invented_player:Zaid Khan" });
+  });
+
+  it("rejects unsupported claims the per-ball facts cannot support", () => {
+    const cases: Array<[string, string]> = [
+      ["Omkar Reef to Aarav Vale, FOUR runs, the partnership grows. Score 42/1.", "unsupported_claim:partnership"],
+      ["Omkar Reef to Aarav Vale, FOUR runs, required rate climbs. Score 42/1.", "unsupported_claim:run_rate"],
+      ["Omkar Reef to Aarav Vale, FOUR runs, strike rate soaring. Score 42/1.", "unsupported_claim:strike_rate"],
+      ["Omkar Reef to Aarav Vale, that was 142 kmph, FOUR runs. Score 42/1.", "unsupported_claim:speed"],
+      ["Aarav Vale brings up his fifty with FOUR runs. Score 42/1.", "unsupported_claim:milestone"],
+      ["Omkar Reef to Aarav Vale, chasing a target now, FOUR runs. Score 42/1.", "unsupported_claim:target_chase"],
+      ["Omkar Reef to Aarav Vale, better than the last over, FOUR runs. Score 42/1.", "unsupported_claim:previous_over"],
+      ["Omkar Reef to Aarav Vale, FOUR runs to deep square leg. Score 42/1.", "unsupported_claim:fielding_position"],
+      ["Omkar Reef to Aarav Vale, check the wagon wheel, FOUR runs. Score 42/1.", "unsupported_claim:wagon_wheel"],
+      ["Omkar Reef to Aarav Vale, lovely cover drive, FOUR runs. Score 42/1.", "unsupported_claim:shot_or_delivery_type"],
+      ["Omkar Reef to Aarav Vale, his third four of the innings. Score 42/1.", "unsupported_claim:ordinal_count"],
+      ["Omkar Reef to Aarav Vale, his fiftieth run, FOUR runs. Score 42/1.", "unsupported_claim:ordinal_count"]
+    ];
+    for (const [line, reason] of cases) {
+      expect(validateCommentaryLine(facts, line, allNames), line)
+        .toMatchObject({ ok: false, reason });
+    }
+    // Dismissal type is not in the facts even on a wicket ball.
+    expect(validateCommentaryLine(wicketFacts,
+      "Omkar Reef to Aarav Vale, bowled him. Score 42/2 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "unsupported_claim:dismissal_type" });
+  });
+
+  it("ordinal wicket must match wicketsAfter on a wicket ball", () => {
+    // wicketsAfter is 2 on the wicket ball, so "third" is wrong...
+    expect(validateCommentaryLine(wicketFacts,
+      "Omkar Reef to Aarav Vale, third wicket falls. Score 42/2 after 2.2 overs.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_ordinal_wicket" });
+    // ...and on a non-wicket ball no ordinal wicket fell at all,
+    // even though wicketsAfter happens to be 1.
+    expect(validateCommentaryLine(facts,
+      "Omkar Reef to Aarav Vale, first wicket falls, FOUR runs. Score 42/1.", allNames))
+      .toMatchObject({ ok: false, reason: "wrong_ordinal_wicket" });
+  });
+});
+
 describe("commentary worker", () => {
   it("applies validated AI lines, broadcasts, deletes jobs, idempotent", async () => {
     const pool = await makePool();

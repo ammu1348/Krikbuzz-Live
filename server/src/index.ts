@@ -112,7 +112,14 @@ const simulator = createSimulatorService({ pool });
 // Phase 3 realtime hub: rooms + replay on /ws?matchId=demo&since=seq.
 // Both ball-producing paths (auto simulator loop and admin simulate)
 // broadcast through this hub, always after the DB commit.
-const hub = createRealtimeHub({ matches });
+// trustProxy mirrors Express `trust proxy: 1` in app.ts (production
+// only, behind Render's one proxy hop) so the hub's per-IP limit
+// uses the real client IP from x-forwarded-for there, and ignores
+// that spoofable header everywhere else.
+const hub = createRealtimeHub({
+  matches,
+  options: { trustProxy: env.NODE_ENV === "production" }
+});
 
 // Ball first, then (only when that ball settled predictions) the
 // updated leaderboard. Both run inside the tick mutex, so clients

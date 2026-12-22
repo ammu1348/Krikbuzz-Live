@@ -5,16 +5,36 @@
  * header are NEVER cached — they always go to the network. The
  * WebSocket feed never passes through fetch at all.
  *
- * Versioned cache: bump CACHE_VERSION on shell changes; activate
- * deletes every older krikbuzz-static-* cache so a stale worker
- * cannot break a new deploy. Hashed /assets/* bundles are
- * runtime-cached cache-first (immutable by content hash);
+ * Build assets: the hashed JS/CSS bundles (/assets/index-[hash].js)
+ * only exist after `vite build`, and on a first visit the page loads
+ * them BEFORE this worker controls the page, so runtime caching
+ * alone can miss them and an offline reload would get the shell
+ * HTML with no JS/CSS to run. The Vite plugin in
+ * client/vite.config.ts therefore rewrites the two placeholders
+ * below in dist/sw.js at build time: BUILD_ASSETS gets the real
+ * hashed file names and CACHE_VERSION a hash of those names plus
+ * this template, so every deploy installs into a fresh
+ * krikbuzz-static-* cache and activate deletes the older ones.
+ * Unbuilt (dev), the placeholders are plain valid JS and the worker
+ * is never registered (registration is production-only).
+ *
+ * Install failure policy: the shell HTML and the JS/CSS bundles are
+ * critical — they are precached with addAll, so if any of them
+ * fails the whole install fails, the previous worker (if any) keeps
+ * serving, and the browser retries on a later visit instead of
+ * activating a broken offline shell. Icons/images/manifest are
+ * optional: each is added individually and a failure is only
+ * logged, because the app still runs offline without them.
+ *
+ * Hashed /assets/* bundles are also runtime-cached cache-first
+ * (immutable by content hash) as a belt-and-braces path;
  * navigations are network-first with the cached shell as the
  * offline fallback, so offline shows the app + last scorecard
  * (labelled Offline in the UI), never fake live data.
  */
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = /*__CACHE_VERSION__*/"dev";
 const CACHE_NAME = `krikbuzz-static-${CACHE_VERSION}`;
+const BUILD_ASSETS = /*__BUILD_ASSETS__*/[];
 const PRECACHE = [
   "/",
   "/index.html",
@@ -30,10 +50,31 @@ const PRECACHE = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE))
-      .then(() => self.skipWaiting())
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      // Critical: shell + hashed JS/CSS. addAll is all-or-nothing,
+      // so a missing bundle fails the install (see header) rather
+      // than leaving a shell that cannot start offline.
+      await cache.addAll(["/", "/index.html", ...BUILD_ASSETS]);
+      // Optional: icons/images/manifest. One 404 must not block
+      // offline support for the app itself.
+      const optional = PRECACHE.filter(
+        (url) => url !== "/" && url !== "/index.html"
+      );
+      const results = await Promise.allSettled(
+        optional.map((url) => cache.add(url))
+      );
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          console.warn(
+            "[sw] optional precache failed:",
+            optional[index],
+            result.reason
+          );
+        }
+      });
+      await self.skipWaiting();
+    })()
   );
 });
 

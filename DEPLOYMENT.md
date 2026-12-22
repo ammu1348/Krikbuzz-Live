@@ -8,11 +8,13 @@ manual database step on deploy.
 
 **Status (22 Dec 2026): deployed and live** at
 https://krikbuzz-live-30t5.onrender.com on the Free plan
-(source: https://github.com/ammu1348/Krikbuzz-Live; Phases 0–8
-complete/pushed, Phase 9 bonus built pending laptop verification/deploy, Phase 10 docs/submission
-in progress), verified with the smoke (12/12) and 50-client load
-(250/250, missed/duplicates/disordered 0, p50 -186 ms / p95 322 ms
-/ max 324 ms including clock skew, exact replay) scripts below.
+(source: https://github.com/ammu1348/Krikbuzz-Live; Phases 0–9
+complete/pushed/deployed, Phase 10 docs/submission in progress;
+a final hardening copy is not yet pushed/deployed), verified with
+the smoke (12/12) and the historical 22 Dec 2026 50-client load
+run (250/250, missed/duplicates/disordered 0, p50 -186 ms /
+p95 322 ms / max 324 ms including clock skew, exact replay,
+previous load-script version) below.
 The steps are kept as the record of how it was set up and how to
 reproduce it. The benchmark criterion is **max latency < 1000 ms
 with the count of deliveries at or over 1 s reported**; the
@@ -63,7 +65,7 @@ commentary batching) is set by `render.yaml`. Do **not** set `PORT`
 5. Open the service URL Render shows (ours is
    `https://krikbuzz-live-30t5.onrender.com` — always use the exact
    URL from your dashboard, do not guess). Home should show the live score moving
-   every 2.5 seconds. Note: the first visit on the free plan can take
+   about every 2.5 seconds while awake. Note: the first visit on the free plan can take
    ~1 minute while the service wakes.
 6. Run the verification scripts from your laptop (read-only, safe):
 
@@ -159,7 +161,7 @@ provider pages on **2026-12-22**. Sources (official pages only):
   connections (including `pg_dump`) fail; exceeding the storage
   cap makes inserts/updates/deletes fail until space is freed or
   the plan is upgraded (same source).
-- What that means for Krikbuzz: the simulator writes every 2.5 s,
+- What that means for Krikbuzz: the simulator writes on a scheduled 2.5 s cadence while awake,
   which keeps the minimum 0.25 CU compute awake while the Render
   service is awake. Continuous running would use
   0.25 x 744 = **186 CU-hours in a 31-day month** — over the

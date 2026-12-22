@@ -1,9 +1,14 @@
 # Phase 9 test report
 
-Environment: development environment only (pg-mem in-memory
-Postgres, mocked LLM, no real API calls, no production probing).
-**Laptop verification, browser checks, push and deployment are
-still pending** — results below do not claim the bonus is live.
+Environment for the Phase 9 results below: development
+environment (pg-mem in-memory Postgres, mocked LLM, no real API
+calls, no production probing). Afterwards (22 Dec 2026) Ammu
+laptop-verified Phase 9 (210/210 tests, typecheck, build,
+`npm audit` 0 vulnerabilities, browser checks of summary/voice/
+wicket toggle/Admin security events), pushed commit `21da4ab`,
+manually deployed on Render, and the deployed smoke test passed
+12/12. The final hardening section at the end of this file is
+newer and is **not yet laptop-verified, pushed or deployed**.
 
 ## Results (22 Dec 2026, development environment)
 
@@ -97,7 +102,7 @@ flowchart LR
 ```
 
 ## Limitations
-- Bonus not yet laptop-verified, pushed, or deployed.
+- Phase 9 bonus is live; the final hardening pass below is not yet laptop-verified, pushed, or deployed.
 - Notifications are foreground-only (no push server).
 - Offline mode shows the last public scorecard only; live data,
   chat, predictions, Ask and login need network.
@@ -106,3 +111,61 @@ flowchart LR
   stores no audio.
 - In-memory rate limits/counters are per-process, single instance.
 - `npm audit` result pending (see above).
+
+## Final stability/security hardening (after Phase 9, this copy)
+
+Independent-review fixes, development-environment results
+(22 Dec 2026); not yet laptop-verified/pushed/deployed:
+
+| Check | Result |
+|-------|--------|
+| Full test suite (`npx vitest run --maxWorkers=2`) | **252/252 passed, 21 files** |
+| `npm run typecheck` | Clean (server + client) |
+| `npm run build` | Passed (JS 320.26 kB, CSS 25.29 kB); build log confirms `dist/sw.js` precaches the hashed JS/CSS with a content-derived cache version |
+| `npm audit` | **Could not run here** — registry policy blocks the audit endpoint in this environment (same as Phase 9). Ammu's laptop audit for Phase 9 reported 0 vulnerabilities; rerun on laptop for this copy, never `audit fix --force` |
+
+What changed (42 new tests):
+1. **AI commentary validation** (`tests/ai-commentary.test.ts`
+   19→26): field-specific masking validation — a number must match
+   the fact its context claims (score/wickets/runs/over/overs),
+   outcome words and player roles checked, invented players and
+   unsupported claim categories rejected; labelled template
+   fallback preserved. Conservative by design: unverifiable
+   phrases (shot/fielding/dismissal detail) fall back to template.
+2. **Load-test accuracy** (`tests/load-test-script.test.ts`
+   4→23): initial replay completed before measuring, common
+   baseline barrier, expected sequences cross-checked against the
+   REST balls endpoint, missing/duplicate/out-of-order/unexpected
+   all fail, reconnect replay compared unfiltered. The 22 Dec
+   deployed numbers (max 324 ms) are historical, measured with the
+   previous script; rerun after deploying this copy.
+3. **WebSocket connection-limit race** (`tests/security.test.ts`
+   +11): slots reserved synchronously before async DB lookup,
+   idempotent release on failure/disconnect; `X-Forwarded-For`
+   honoured only in production (one trusted hop, last entry only).
+4. **PWA precache** (`tests/pwa-offline.test.ts` 7→12): hashed
+   JS/CSS precached at install via build-time injection,
+   content-derived cache version, old caches cleaned on activate,
+   `/api/`/auth never cached.
+5. **Documentation accuracy**: no guaranteed 24/7 or exact
+   2.5-second claims (scheduled cadence while awake, free-tier
+   sleep caveat); AI coverage distinguished from factual
+   accuracy; historical benchmarks distinguished from current
+   verification.
+
+### Fresh-browser PWA manual verification (run after deploy)
+1. Fresh Incognito window, DevTools open; clear site data;
+   confirm no service worker registered.
+2. Load `/` once, wait a few seconds. Application → Service
+   Workers: activated, scope `/`; `sw.js` source shows
+   `BUILD_ASSETS` with the hashed `/assets/index-….js`/`.css` and
+   `CACHE_VERSION` starting `build-`.
+3. Application → Cache Storage: one `krikbuzz-static-build-…`
+   cache with `/`, `/index.html`, both hashed bundles, manifest,
+   icons, images — and no `/api/…` entries (re-check after login).
+4. Without reloading online first: Network → Offline → reload.
+   App renders fully styled, JS/CSS "(from ServiceWorker)", last
+   scorecard labelled Offline. Deep route offline also renders.
+5. Upgrade: after a new deploy, reload online; Cache Storage
+   shows only the new cache (old deleted on activate); repeat
+   the offline reload.

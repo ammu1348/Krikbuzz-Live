@@ -1,9 +1,14 @@
 # Bonus features — Phase 9 (9A–9E)
 
-Status: **built and tested in the development environment;
-laptop verification, push and deployment still pending.** Nothing
-here is claimed live until Ammu verifies it on her laptop,
-commits/pushes, and redeploys on Render. Redis pub/sub was
+Status: **live** — laptop-verified (210/210 tests, typecheck,
+build, `npm audit` 0 vulnerabilities), pushed as commit `21da4ab`
+and manually deployed on Render on 22 Dec 2026; deployed smoke
+passed 12/12 afterwards and the summary API, manifest and service
+worker were checked live. Voice Ask was verified live in the
+browser (mic allowed, transcript appeared, grounded answer
+returned). A final stability/security hardening pass (see
+`PHASE9_TEST_REPORT.md`) is in this working copy only and is not
+yet pushed/deployed. Redis pub/sub was
 deliberately **not** built (single-instance deployment; documented
 as future work, unclaimed).
 
@@ -32,7 +37,12 @@ as future work, unclaimed).
   shell, hashed bundles, images, icons, manifest). `/api/`,
   authenticated and non-GET requests are never cached; versioned
   caches are cleaned on activate; `sw.js`/manifest are served
-  `no-cache` so deploys are picked up.
+  `no-cache` so deploys are picked up. Final hardening: the Vite
+  build injects the hashed JS/CSS names and a content-derived
+  cache version into `dist/sw.js` so the bundles are precached at
+  install (offline reload after the first online visit, not only
+  after a second visit); shell + bundles are critical precache
+  (all-or-nothing), icons/images optional.
 - Last public scorecard saved locally with its timestamp; offline
   it shows under an explicit **Offline — last updated …** banner,
   never as live. Prediction/chat submit disabled offline; live
@@ -62,7 +72,7 @@ as future work, unclaimed).
 - **Not background push:** there is no push server/VAPID; a
   closed app receives nothing, and the UI says so.
 
-## Demo plan (2 minutes, after laptop verification + deploy)
+## Demo plan (2 minutes)
 1. Scorecard tab → innings summary with AI/Template label; explain
    facts-first + validation + persistence.
 2. DevTools → Application → Manifest/Service Worker; go offline,
