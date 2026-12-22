@@ -7,11 +7,12 @@ The demo match is a **simulated T20** between fictional teams
 (Emerald City XI vs Harbor Royals) with fictional players. It is not a
 real fixture and uses no external cricket API.
 
-> Status: Phases 1-5 verified on the participant's laptop and pushed
+> Status: Phases 1-6 verified on the participant's laptop and pushed
 > (live match simulator, deterministic scorecard, native WebSocket
 > broadcast with reconnect replay, predictions with a live
-> leaderboard, fan chat with AI moderation). Phase 6 AI commentary
-> and Ask the Match are built and tested in the development
+> leaderboard, fan chat with AI moderation, grounded AI commentary
+> and Ask the Match). Phase 7 premium UI (five pages, light/dark
+> theme, admin metrics) is built and tested in the development
 > environment, pending laptop verification.
 
 ## Stack
@@ -215,6 +216,94 @@ unavailable (no key, quota, malformed output) a deterministic
 keyword router classifies instead, so Ask still answers grounded
 questions; unsupported questions get an honest refusal listing what
 Ask can answer.
+
+Commentary visibility (Step 7B root-cause fix): screenshots showed
+Template on every visible delivery even while server logs showed
+batches applying. Two causes were proven in code. (1) The visible
+window was smaller than one batch: at one ball per 2.5s a 72-ball
+batch flushes when its oldest ball is ~180s old, plus poll/LLM
+time and 30s/60s retry backoff — but the list kept only 60
+deliveries (150s), so AI replacements landed on balls that had
+already scrolled out. The list now keeps 144 deliveries (two
+batches, ~6 minutes, scrollable) and backfills on load AND after
+every WebSocket reconnect, so AI lines applied while disconnected
+also upgrade their labels. (2) A strict batch parser could reject
+a whole 72-ball batch when the model wrapped the array or garbled
+one item; parsing is now tolerant (unwrap, coerce, skip only the
+bad item -> `missing_line` retry) and the provider call also sends
+a JSON response schema. Every line still passes grounded per-line
+validation; Template is never relabelled as AI.
+
+Failure diagnosis: provider failures are categorized
+(`ai_unavailable:rate_limited` / `timeout` / `malformed_response` /
+`http_error` / `network` / `not_configured`) in the batch log line
+(`reasons=...`), in each job's `last_error`, and — category only,
+never provider payloads or secrets — on the Admin page with
+pending/processing/completed/failed job counts (completed = AI
+lines applied; the job row is deleted on success). Server startup
+logs one safe config line: provider, model, `apiKeyConfigured=yes/no`
+(never the value), batch size and max wait.
+
+Demo configuration (quota-aware): defaults (batch 72, wait 180s,
+~480 calls/day) suit always-on running on a free tier. For a
+20-minute walkthrough only, `COMMENTARY_BATCH_SIZE=12` and
+`COMMENTARY_MAX_WAIT_MS=30000` flush about every 30s (~2 calls/min,
+~40 calls for the session, AI lines ~30-40s behind) — but that is
+2,880 calls/day if left on, far beyond a free quota shared with
+moderation and Ask, so restore 72 / 180000 afterwards.
+
+Verify live AI locally: start the server and check the
+`AI commentary config:` line shows `apiKeyConfigured=yes`; wait for
+a batch log line with `applied=` greater than 0 (if `rejected=`
+dominates, the `reasons=` category says why); open the match page,
+wait ~3-4 minutes at defaults, and scroll the commentary list down
+— older deliveries show the AI label; Admin shows job counts,
+coverage and the last error category. Automated tests use a mock
+LLM only; they prove pipeline behaviour, not live model output.
+
+## Premium UI (Phase 7)
+
+Five real pages with deep links, routed by a tiny History-API router
+(no extra dependency): `/` home (stadium hero, live match card,
+action rows), `/match/demo` the match centre with real tabs —
+Commentary (AI/Template badges, at-the-crease and bowler tables),
+Scorecard, Predictions, Fan Chat, Ask the Match, deep-linkable via
+`#commentary` / `#scorecard` / `#predictions` / `#chat` / `#ask` —
+`/leaderboard` (top-3 cards, your points/rank, full table),
+`/auth` split-screen login/signup, and `/admin`. The production
+server serves the SPA fallback for these paths; Vite does the same
+in development. Stadium backdrops are realistic AI-generated artwork stored
+locally (`client/public/images/stadium-wide.webp` and
+`stadium-portrait.webp`, served by the app itself — no external
+image host); team crests and the stumps logo are original SVG
+drawn in code. Every score, name and number comes from the real
+APIs — no sample data.
+
+Final-polish dark theme: background `#0F172A`, cards `#1E293B`,
+primary `#10B981`, text `#F8FAFC`, secondary text `#94A3B8`,
+borders `#334155`, gold highlights; light ivory `#F7F8F5` with
+white cards and the same primary. The theme toggle persists in
+`localStorage` and first visits follow `prefers-color-scheme`.
+Mobile-first layout with a sticky header and a mobile bottom nav,
+loading skeletons, error cards with retry, the live/reconnecting
+status pill, visible keyboard focus, and `prefers-reduced-motion`
+support. One shared WebSocket connection (in `hooks/useLiveMatch`)
+feeds every page; the client is split into `pages/`, `components/`,
+`hooks/` and `lib/` so each part is explainable on its own.
+
+The admin page ("Simulator & system health") shows real numbers
+from `GET /api/admin/metrics` (admin role only; 401 without a
+token, 403 for fans): balls stored, games played, connected fans
+(the realtime hub's live WebSocket client count), AI commentary
+coverage computed from AI vs template counts, commentary jobs
+pending/processing/completed/failed with the last error category,
+and chat moderation events. Nothing is estimated. It also carries the
+existing simulate-one-ball control — there is deliberately no
+pause/stop control, so the demo match always stays live.
+
+Honest limits: the router knows exactly the five pages above (any
+other path shows a not-found page); theme choice is per-browser;
+admin metrics are counts at request time, not a live stream.
 
 ## Tests
 

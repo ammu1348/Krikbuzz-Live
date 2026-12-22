@@ -118,3 +118,49 @@ describe("LiveFeedTracker gap recovery", () => {
     expect(tracker.lastSeq).toBe(13);
   });
 });
+
+// Step 7B: delayed AI replacement + reconnect backfill merging.
+import {
+  applyCommentaryUpdate,
+  mergeCommentaryHistory
+} from "../client/src/lib/liveFeed";
+
+function cball(seq: number, source: "ai" | "template"): BallEvent {
+  return {
+    type: "ball",
+    seq,
+    commentary: source === "ai" ? `AI line ${seq}` : `Template line ${seq}`,
+    commentarySource: source
+  } as BallEvent;
+}
+
+describe("commentary history merge (Step 7B)", () => {
+  it("delayed replacement updates the correct seq in place", () => {
+    const balls = [cball(1, "template"), cball(2, "template"), cball(3, "template")];
+    const updated = applyCommentaryUpdate(balls, {
+      seq: 2, commentary: "AI line 2", source: "ai"
+    });
+    expect(updated.map((b) => b.commentarySource)).toEqual(["template", "ai", "template"]);
+    expect(updated[1].commentary).toBe("AI line 2");
+  });
+
+  it("reconnect backfill upgrades stale Template labels from the DB window", () => {
+    // On screen before disconnect: all template. While offline the
+    // worker upgraded seq 1-2; the backfill fetch returns them as AI.
+    const previous = [cball(1, "template"), cball(2, "template"), cball(3, "template")];
+    const fetched = [cball(1, "ai"), cball(2, "ai"), cball(3, "template"), cball(4, "template")];
+    const merged = mergeCommentaryHistory(previous, fetched, 144);
+    expect(merged.map((b) => [b.seq, b.commentarySource])).toEqual([
+      [1, "ai"], [2, "ai"], [3, "template"], [4, "template"]
+    ]);
+  });
+
+  it("stale fetch never downgrades a live AI line; cap keeps newest", () => {
+    const previous = [cball(1, "ai"), cball(5, "template")];
+    const fetched = [cball(1, "template"), cball(2, "ai"), cball(3, "ai")];
+    const merged = mergeCommentaryHistory(previous, fetched, 3);
+    expect(merged.map((b) => b.seq)).toEqual([2, 3, 5]);
+    const kept = mergeCommentaryHistory(previous, fetched, 144);
+    expect(kept.find((b) => b.seq === 1)?.commentarySource).toBe("ai");
+  });
+});

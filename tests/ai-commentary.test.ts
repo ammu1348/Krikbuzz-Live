@@ -6,6 +6,7 @@ import type { DbPool } from "../server/src/db/pool";
 import {
   createCommentaryWorker,
   createGeminiCommentaryGenerator,
+  parseCommentaryBatch,
   shouldFlushBatch,
   validateCommentaryLine,
   type BallFacts,
@@ -349,6 +350,44 @@ describe("commentary worker", () => {
     expect((await ballRow(pool, seq)).commentary_source).toBe("ai");
   });
 
+  it("wrapped batch with one malformed item still applies the good lines", async () => {
+    const pool = await makePool();
+    const seqA = await addBall(pool);
+    const seqB = await addBall(pool);
+    // Model wrapped the array and garbled one item: previously the
+    // strict schema rejected the whole batch; now only the garbled
+    // job retries (missing_line) and the good line applies.
+    const generator = mockGenerator((facts) => ({
+      balls: [
+        { seq: String(facts[0].seq), commentary: goodLine(facts[0]) },
+        { seq: "not-a-number", commentary: "garbled item" },
+        null
+      ]
+    }));
+    const { worker } = makeWorker(pool, generator);
+    const summary = await worker.runOnce();
+    expect(summary.applied).toBe(1);
+    expect(summary.rejected).toBe(1);
+    expect((await ballRow(pool, seqA)).commentary_source).toBe("ai");
+    expect((await ballRow(pool, seqB)).commentary_source).toBe("template");
+    expect((await jobRow(pool, seqB)).last_error).toBe("missing_line");
+  });
+
+  it("parseCommentaryBatch unwraps, coerces and skips bad items", () => {
+    expect(parseCommentaryBatch({ not: "an array" })).toBeNull();
+    const parsed = parseCommentaryBatch({
+      lines: [
+        { seq: "12", commentary: "good" },
+        { seq: 12, commentary: "duplicate loses" },
+        { seq: -1, commentary: "bad seq" },
+        { seq: 13, commentary: 42 },
+        "junk"
+      ]
+    });
+    expect(parsed?.get(12)).toBe("good");
+    expect(parsed?.size).toBe(1);
+  });
+
   it("missing line for a claimed seq is a retryable rejection", async () => {
     const pool = await makePool();
     const seq = await addBall(pool);
@@ -407,5 +446,165 @@ describe("Gemini commentary generator (mock fetch)", () => {
     const body = JSON.parse(seenInit.body);
     expect(body.systemInstruction.parts[0].text).toContain("ONLY the given facts");
     expect(JSON.parse(body.contents[0].parts[0].text).balls[0].seq).toBe(5);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 7B reliability tests. ALL mock LLM (injected generator/fetch) —
+// no real API call, no real key. Live verification happens on the
+// operator's laptop with her own key; these tests prove the pipeline
+// behaviour around the model, not the model itself.
+// ---------------------------------------------------------------------------
+import { AiUnavailableError } from "../server/src/ai/gemini";
+import { commentaryStartupLog } from "../server/src/ai/commentary";
+import { createSimulatorService } from "../server/src/simulator/tick";
+
+describe("Step 7B: provider failure categories (mock fetch)", () => {
+  const facts: BallFacts = {
+    seq: 5, matchId: "demo", innings: 1, over: 1, deliveryNoInOver: 1,
+    batterName: "Aarav Vale", nonStrikerName: "Rohan Crest",
+    bowlerName: "Omkar Reef", dismissedName: null,
+    runsBat: 4, extrasType: null, extrasRuns: 0, totalRuns: 4,
+    isLegal: true, isWicket: false, scoreAfter: 4, wicketsAfter: 0,
+    oversAfter: "0.1", outcome: "four"
+  };
+
+  it("429 becomes rate_limited, template kept, retry later succeeds", async () => {
+    const pool = await makePool();
+    const seq = await addBall(pool);
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, status: 429, json: async () => ({}) };
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: JSON.stringify([{ seq, commentary: "Omkar Reef to Aarav Vale, FOUR runs. Score 4/0." }]) }] } }]
+        })
+      };
+    }) as unknown as typeof fetch;
+    const generator = createGeminiCommentaryGenerator({ apiKey: "test-key", fetchFn });
+    let nowMs = Date.now();
+    const { worker } = makeWorker(pool, generator, { nowFn: () => nowMs });
+
+    const first = await worker.runOnce();
+    expect(first).toMatchObject({ claimed: 1, applied: 0, rejected: 1 });
+    expect((await ballRow(pool, seq)).commentary_source).toBe("template");
+    expect((await jobRow(pool, seq)).last_error).toContain("ai_unavailable:rate_limited");
+    expect((await jobRow(pool, seq)).last_error).not.toContain("test-key");
+
+    nowMs += 60_000;
+    expect((await worker.runOnce()).applied).toBe(1);
+    expect((await ballRow(pool, seq)).commentary_source).toBe("ai");
+  });
+
+  it("timeout abort and non-JSON output get distinct categories", async () => {
+    const timeoutFetch = (async (_url: string, init: any) => {
+      await new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+      throw new Error("unreachable");
+    }) as unknown as typeof fetch;
+    const slow = createGeminiCommentaryGenerator({
+      apiKey: "test-key", fetchFn: timeoutFetch, timeoutMs: 10
+    });
+    await expect(slow.generate([facts])).rejects.toMatchObject({
+      name: "AiUnavailableError", kind: "timeout"
+    });
+
+    const garbageFetch = (async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [{ content: { parts: [{ text: "not json at all" }] } }]
+      })
+    })) as unknown as typeof fetch;
+    const garbage = createGeminiCommentaryGenerator({
+      apiKey: "test-key", fetchFn: garbageFetch
+    });
+    await expect(garbage.generate([facts])).rejects.toMatchObject({
+      name: "AiUnavailableError", kind: "malformed_response"
+    });
+  });
+
+  it("partial batch: good line applies, hallucinated + wrong-player + missing retry", async () => {
+    const pool = await makePool();
+    const good = await addBall(pool, { runsBat: 4, scoreAfter: 4, legalBallsAfter: 1 });
+    const hallucinated = await addBall(pool, { runsBat: 1, scoreAfter: 5, legalBallsAfter: 2 });
+    const wrongPlayer = await addBall(pool, { runsBat: 2, scoreAfter: 7, legalBallsAfter: 3 });
+    const missing = await addBall(pool, { runsBat: 0, scoreAfter: 7, legalBallsAfter: 4 });
+    const generator = mockGenerator((batch) => [
+      { seq: batch[0].seq, commentary: goodLine(batch[0]) },
+      { seq: batch[1].seq, commentary: "Omkar Reef to Aarav Vale, his 99th run, scenes." },
+      // Milan Cross is a seeded player not in this delivery.
+      { seq: batch[2].seq, commentary: "Omkar Reef to Aarav Vale, Milan Cross applauds that." }
+      // batch[3] deliberately omitted -> missing_line
+    ]);
+    const { worker, broadcasts } = makeWorker(pool, generator);
+    const summary = await worker.runOnce();
+    expect(summary).toMatchObject({ claimed: 4, applied: 1, rejected: 3 });
+    expect((await ballRow(pool, good)).commentary_source).toBe("ai");
+    for (const seq of [hallucinated, wrongPlayer, missing]) {
+      expect((await ballRow(pool, seq)).commentary_source).toBe("template");
+      expect((await jobRow(pool, seq)).status).toBe("pending");
+    }
+    expect((await jobRow(pool, hallucinated)).last_error).toContain("invented_number");
+    expect((await jobRow(pool, wrongPlayer)).last_error).toContain("wrong_player");
+    expect((await jobRow(pool, missing)).last_error).toBe("missing_line");
+    expect(broadcasts.map((b) => b.seq)).toEqual([good]);
+  });
+
+  it("non-blocking: a hanging LLM never delays the next delivery", async () => {
+    const pool = await makePool();
+    await addBall(pool);
+    let release: (value: unknown) => void = () => undefined;
+    const hanging: CommentaryGenerator = {
+      configured: true,
+      unavailableReason: null,
+      generate: () => new Promise((resolve) => { release = resolve; })
+    };
+    const { worker } = makeWorker(pool, hanging);
+    const workerRun = worker.runOnce(); // deliberately not awaited
+    // Give the worker a tick to claim + reach the hanging LLM call.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const simulator = createSimulatorService({ pool });
+    const published: number[] = [];
+    const started = Date.now();
+    const result = await simulator.tickAndPublish("demo", (ball) => {
+      published.push(ball.seq);
+    });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(result.status).toBe("ball");
+    expect(published).toHaveLength(1); // broadcast before LLM returned
+
+    release([]);
+    await workerRun;
+  });
+
+  it("startup log shows config with key yes/no only, never a value", () => {
+    const line = commentaryStartupLog({
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      apiKeyConfigured: true,
+      batchSize: 72,
+      maxWaitMs: 180_000
+    });
+    expect(line).toContain("provider=gemini");
+    expect(line).toContain("model=gemini-3.5-flash-lite");
+    expect(line).toContain("apiKeyConfigured=yes");
+    expect(line).toContain("batch=72");
+    expect(commentaryStartupLog({
+      apiKeyConfigured: false, batchSize: 12, maxWaitMs: 30_000
+    })).toContain("apiKeyConfigured=no");
+  });
+
+  it("AiUnavailableError carries kind/status without provider payload", () => {
+    const error = new AiUnavailableError("AI provider rate limit (HTTP 429)", "rate_limited", 429);
+    expect(error.kind).toBe("rate_limited");
+    expect(error.status).toBe(429);
   });
 });

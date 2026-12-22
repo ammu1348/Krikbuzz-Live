@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { DbPool } from "../db/pool.js";
 import { oversNotation } from "../simulator/engine.js";
 import {
@@ -110,7 +109,21 @@ export function createGeminiCommentaryGenerator(options: {
         // ~80 tokens per line is ample for <=180 chars plus JSON.
         maxOutputTokens: Math.min(8192, Math.max(256, facts.length * 80)),
         timeoutMs,
-        temperature: 0.7
+        temperature: 0.7,
+        // Constrain the shape at the provider so wrapped/garbled
+        // batches are rarer; the tolerant parser + grounded
+        // per-line validation below remain the real guard.
+        responseSchema: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              seq: { type: "INTEGER" },
+              commentary: { type: "STRING" }
+            },
+            required: ["seq", "commentary"]
+          }
+        }
       });
     }
   };
@@ -161,7 +174,8 @@ export function validateCommentaryLine(
   const allowed = allowedNumbers(facts);
   for (const token of commentary.match(/\d+(?:\.\d+)?/g) ?? []) {
     if (token.includes(".")) {
-      if (token !== facts.oversAfter) {
+      // Overs notation only; "9.50" is the same fact as "9.5".
+      if (Number(token) !== Number(facts.oversAfter)) {
         return { ok: false, reason: `invented_number:${token}` };
       }
     } else if (!allowed.has(Number(token))) {
@@ -195,12 +209,72 @@ export function shouldFlushBatch(options: {
   return options.oldestAgeMs !== null && options.oldestAgeMs >= options.maxWaitMs;
 }
 
-const batchResponseSchema = z.array(
-  z.object({
-    seq: z.number().int().positive(),
-    commentary: z.string()
-  })
-);
+/**
+ * Tolerant batch parsing (Phase 7 v3 fix). The Gemini call asks for
+ * JSON but sets no response schema, so the model sometimes wraps
+ * the array ({balls:[...]}) or returns one item with a string seq.
+ * The previous strict schema rejected the WHOLE 72-ball batch for
+ * any such slip (reasons=malformed_batch_responsex72). Now: unwrap
+ * known wrapper keys, coerce numeric-string seqs, and skip only
+ * the malformed items — their jobs get missing_line and retry,
+ * while every well-formed line still goes through grounded
+ * per-line validation. Returns null only when no array is found.
+ */
+export function parseCommentaryBatch(
+  raw: unknown
+): Map<number, string> | null {
+  let items: unknown = raw;
+  if (!Array.isArray(items) && items !== null && typeof items === "object") {
+    const record = items as Record<string, unknown>;
+    for (const key of ["balls", "commentary", "lines", "results", "items"]) {
+      if (Array.isArray(record[key])) {
+        items = record[key];
+        break;
+      }
+    }
+  }
+  if (!Array.isArray(items)) return null;
+  const lines = new Map<number, string>();
+  for (const item of items) {
+    if (item === null || typeof item !== "object") continue;
+    const { seq, commentary } = item as {
+      seq?: unknown;
+      commentary?: unknown;
+    };
+    const seqNumber =
+      typeof seq === "number"
+        ? seq
+        : typeof seq === "string" && /^\d+$/.test(seq.trim())
+          ? Number(seq.trim())
+          : NaN;
+    if (!Number.isInteger(seqNumber) || seqNumber <= 0) continue;
+    if (typeof commentary !== "string") continue;
+    if (!lines.has(seqNumber)) lines.set(seqNumber, commentary);
+  }
+  return lines;
+}
+
+/**
+ * Safe one-line startup config for the server log: provider, model,
+ * batching and WHETHER a key is configured (yes/no only — never the
+ * value, prefix or length). Lets the operator verify .env wiring
+ * from the log without ever printing a secret.
+ */
+export function commentaryStartupLog(options: {
+  provider?: string;
+  model?: string;
+  apiKeyConfigured: boolean;
+  batchSize: number;
+  maxWaitMs: number;
+}): string {
+  const provider = (options.provider ?? "gemini").toLowerCase();
+  const model = options.model?.trim() || "gemini-3.5-flash-lite";
+  return (
+    `AI commentary config: provider=${provider} model=${model} ` +
+    `apiKeyConfigured=${options.apiKeyConfigured ? "yes" : "no"} ` +
+    `batch=${options.batchSize} balls maxWait=${Math.round(options.maxWaitMs / 1000)}s`
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Worker
@@ -478,22 +552,21 @@ export function createCommentaryWorker(deps: {
     let batchError: string | null = null;
     try {
       const raw = await deps.generator.generate([...factsBySeq.values()]);
-      const parsed = batchResponseSchema.safeParse(raw);
-      if (!parsed.success) {
+      const parsed = parseCommentaryBatch(raw);
+      if (parsed === null) {
         batchError = "malformed_batch_response";
       } else {
-        // Dedupe by seq: first line for a seq wins; lines for seqs
-        // outside the claimed batch are ignored entirely.
-        for (const line of parsed.data) {
-          if (factsBySeq.has(line.seq) && !linesBySeq.has(line.seq)) {
-            linesBySeq.set(line.seq, line.commentary);
-          }
+        // Lines for seqs outside the claimed batch are ignored.
+        for (const [seq, commentary] of parsed) {
+          if (factsBySeq.has(seq)) linesBySeq.set(seq, commentary);
         }
       }
     } catch (error) {
       batchError =
         error instanceof AiUnavailableError
-          ? `ai_unavailable: ${error.message}`
+          ? // Category first (rate_limited/timeout/malformed_response…)
+            // so logs and Admin can show WHY without provider payloads.
+            `ai_unavailable:${error.kind}: ${error.message}`
           : `generator_error: ${error instanceof Error ? error.message : "unknown"}`;
     }
 
@@ -508,7 +581,7 @@ export function createCommentaryWorker(deps: {
       }
       if (batchError !== null) {
         summary.rejected += 1;
-        noteRejection(batchError.split(":")[0]);
+        noteRejection(batchError.split(":").slice(0, 2).join(":"));
         if (await failJob(job.seq, job.attempts, batchError, nowMs)) {
           summary.failed += 1;
         }

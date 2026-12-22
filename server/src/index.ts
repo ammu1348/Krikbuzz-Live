@@ -7,6 +7,7 @@ import { createPredictionRepository } from "./predictions/predictions.js";
 import { createChatRepository, createChatService } from "./chat/chat.js";
 import { createGeminiModerator } from "./chat/moderation.js";
 import {
+  commentaryStartupLog,
   createCommentaryWorker,
   createGeminiCommentaryGenerator
 } from "./ai/commentary.js";
@@ -100,9 +101,16 @@ const commentaryWorker = createCommentaryWorker({
   }
 });
 commentaryWorker.start();
+// Safe config line (key yes/no only, never the value) so .env
+// wiring can be verified from the log — Step 7B diagnosis.
 console.log(
-  `AI commentary worker: batch ${env.COMMENTARY_BATCH_SIZE} balls or ` +
-    `${Math.round(env.COMMENTARY_MAX_WAIT_MS / 1000)}s max wait`
+  commentaryStartupLog({
+    provider: env.LLM_PROVIDER,
+    model: env.COMMENTARY_MODEL ?? env.LLM_MODEL,
+    apiKeyConfigured: Boolean(env.LLM_API_KEY),
+    batchSize: env.COMMENTARY_BATCH_SIZE,
+    maxWaitMs: env.COMMENTARY_MAX_WAIT_MS
+  })
 );
 
 const app = createApp({
@@ -114,7 +122,9 @@ const app = createApp({
   chat,
   ask,
   onChat: (message) => hub.broadcastChat(message),
-  onBall: publishBall
+  onBall: publishBall,
+  pool,
+  connectedFans: () => hub.clientCount()
 });
 
 // Always-live demo: the simulator runs whether or not anyone is watching.

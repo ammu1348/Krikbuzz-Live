@@ -262,7 +262,7 @@ deduplicated by message id; text renders as React text only (never
 HTML); 422/429/503 show honest errors and keep the draft for
 edit/retry.
 
-## AI commentary + Ask the Match (Phase 6 — built, pending laptop verification)
+## AI commentary + Ask the Match (Phase 6 — verified on laptop, pushed)
 
 Shared client (`server/src/ai/gemini.ts`): one Gemini
 `generateContent` structured-JSON call pattern for moderation,
@@ -321,6 +321,49 @@ verdict is respected. Unsupported answers honestly list what Ask can
 answer. No new migration and no new dependencies were needed for
 Phase 6: the Phase 1 schema already had `commentary_jobs` and the
 commentary columns.
+
+## Premium UI (Phase 7 — built, pending laptop verification)
+
+The client is split into `pages/` (Home, Match, Leaderboard, Auth,
+Admin), `components/` (header/nav, score, recent balls, prediction,
+leaderboard, Ask and chat panels), `hooks/useLiveMatch` (the single
+shared WebSocket connection with the Phase 3 gap-recovery rules,
+unchanged) and `lib/` (History-API router, theme, API/session
+helpers, live-feed tracker). Routing is hand-rolled on the History
+API — five known paths, real `href`s, `popstate` for Back/Forward,
+no react-router dependency. Deep links work because the production
+Express server serves `index.html` as the SPA fallback (API 404s
+still return JSON) and Vite's dev server does the same.
+
+Theme is CSS variables switched by `data-theme` on `<html>`; an
+inline script in `index.html` applies the stored or
+`prefers-color-scheme` theme before first paint, and the toggle
+persists to `localStorage`. Tailwind colour names read the
+variables, so components never branch on theme.
+
+`GET /api/admin/metrics` (admin role only) returns plain
+`COUNT(*)` values in one query — balls, games, users, predictions
+(total and settled), chat messages, moderation events,
+commentary jobs pending/processing/completed/failed (completed =
+AI lines applied, job row deleted on success) with the last error
+category only, and AI vs template commentary counts — plus `connectedFans`, the realtime hub's live WebSocket
+client count at request time, and `simulatorLive` from server
+configuration. No latency or health numbers are fabricated.
+Match-page tabs are hash routes (`#commentary`, `#scorecard`,
+`#predictions`, `#chat`, `#ask`) on top of the History-API router,
+Stadium backdrops are AI-generated photographs stored locally in
+`client/public/images/` (wide + portrait WebP, copied to `dist` by
+Vite and served by the same server); crests/logo are original
+inline SVG (`components/art.tsx`). The headline score is patched
+client-side from each WebSocket ball event the moment it arrives,
+so the scoreboard never waits on the coalesced scorecard refetch;
+the commentary list keeps 144 deliveries (two 72-ball batches,
+~6 min) so batched AI lines remain visible when they replace
+template lines — a 60-ball window was smaller than one batch
+(Step 7B root cause) — and history is re-merged after reconnect
+so replacements applied while disconnected still upgrade labels. The admin
+page also exposes the Phase 2 simulate-one-ball endpoint; there is
+no pause/stop control anywhere in the UI.
 
 ## Safety: always-live demo
 

@@ -219,3 +219,37 @@ export interface LeaderboardEntry {
   adjacentCount: number;
   settledCount: number;
 }
+
+/**
+ * Real database counts for the admin page (Phase 7). Every number is
+ * a COUNT(*) from the live tables — no estimated latency or health.
+ */
+export interface AdminMetrics {
+  balls: number;
+  games: number;
+  users: number;
+  predictions: number;
+  settledPredictions: number;
+  chatMessages: number;
+  moderationEvents: number;
+  commentaryJobsPending: number;
+  commentaryJobsProcessing: number;
+  /**
+   * Completed commentary jobs. A job row is deleted when its AI line
+   * is applied, so this equals the count of balls labelled AI.
+   */
+  commentaryJobsCompleted: number;
+  commentaryJobsFailed: number;
+  /**
+   * Safe category of the most recent commentary job error (e.g.
+   * "ai_unavailable:rate_limited", "validation", "missing_line"),
+   * or null. Never a provider payload or secret.
+   */
+  lastCommentaryErrorCategory: string | null;
+  aiCommentary: number;
+  templateCommentary: number;
+  /** Live WebSocket clients connected right now (hub count). */
+  connectedFans: number;
+  /** True when the always-live simulator loop is enabled. */
+  simulatorLive: boolean;
+}

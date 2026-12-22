@@ -146,3 +146,47 @@ export class LiveFeedTracker {
     return "buffered";
   }
 }
+
+/**
+ * Commentary history merging (Step 7B). AI lines land minutes after
+ * the delivery, possibly while the socket was disconnected, so the
+ * client periodically re-fetches a window of balls and merges it:
+ *  - fetched rows are authoritative for commentary text/source,
+ *    EXCEPT a stale fetch must never downgrade an AI line already
+ *    on screen back to Template;
+ *  - balls only on screen (newer live balls) are kept;
+ *  - result is ascending by seq, capped to the newest `cap` balls.
+ */
+export function mergeCommentaryHistory(
+  previous: BallEvent[],
+  fetched: BallEvent[],
+  cap: number
+): BallEvent[] {
+  const bySeq = new Map<number, BallEvent>();
+  for (const ball of fetched) bySeq.set(ball.seq, ball);
+  for (const ball of previous) {
+    const existing = bySeq.get(ball.seq);
+    if (!existing) {
+      bySeq.set(ball.seq, ball);
+    } else if (
+      ball.commentarySource === "ai" &&
+      existing.commentarySource !== "ai"
+    ) {
+      // Live AI replacement already applied; stale fetch loses.
+      bySeq.set(ball.seq, ball);
+    }
+  }
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-cap);
+}
+
+/** Apply a delayed AI replacement to the visible list, by seq. */
+export function applyCommentaryUpdate(
+  balls: BallEvent[],
+  update: { seq: number; commentary: string; source: "ai" }
+): BallEvent[] {
+  return balls.map((ball) =>
+    ball.seq === update.seq
+      ? { ...ball, commentary: update.commentary, commentarySource: update.source }
+      : ball
+  );
+}

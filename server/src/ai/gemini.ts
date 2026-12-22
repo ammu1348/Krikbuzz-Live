@@ -15,10 +15,31 @@
  * authoritative numbers; callers validate structured output.
  */
 
+export type AiErrorKind =
+  | "not_configured"
+  | "rate_limited"
+  | "timeout"
+  | "http_error"
+  | "network"
+  | "malformed_response";
+
+/**
+ * Failure with a safe category. `kind` (and HTTP status when known)
+ * may be logged/shown to admins; the provider response body and the
+ * API key never are.
+ */
 export class AiUnavailableError extends Error {
-  constructor(message = "AI service is unavailable right now") {
+  readonly kind: AiErrorKind;
+  readonly status: number | null;
+  constructor(
+    message = "AI service is unavailable right now",
+    kind: AiErrorKind = "network",
+    status: number | null = null
+  ) {
     super(message);
     this.name = "AiUnavailableError";
+    this.kind = kind;
+    this.status = status;
   }
 }
 
@@ -43,6 +64,8 @@ export interface GeminiJsonClient {
     maxOutputTokens: number;
     timeoutMs: number;
     temperature?: number;
+    /** Optional Gemini responseSchema to constrain the JSON shape. */
+    responseSchema?: unknown;
   }): Promise<unknown>;
 }
 
@@ -67,9 +90,9 @@ export function createGeminiJsonClient(options: {
     configured: unavailableReason === null,
     unavailableReason,
 
-    async generateJson({ systemPrompt, userData, maxOutputTokens, timeoutMs, temperature }) {
+    async generateJson({ systemPrompt, userData, maxOutputTokens, timeoutMs, temperature, responseSchema }) {
       if (unavailableReason !== null) {
-        throw new AiUnavailableError(unavailableReason);
+        throw new AiUnavailableError(unavailableReason, "not_configured");
       }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -95,26 +118,45 @@ export function createGeminiJsonClient(options: {
               generationConfig: {
                 temperature: temperature ?? 0,
                 maxOutputTokens,
-                responseMimeType: "application/json"
+                responseMimeType: "application/json",
+                ...(responseSchema ? { responseSchema } : {})
               }
             })
           }
         );
-      } catch {
-        // Network failure or our own timeout abort: no output.
-        throw new AiUnavailableError();
+      } catch (error) {
+        // Our own timeout abort vs a network failure: no output
+        // either way, but the category matters for diagnosis
+        // (quota/timeout/malformed were indistinguishable before).
+        const aborted =
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError");
+        throw new AiUnavailableError(
+          aborted ? "AI request timed out" : "AI service is unavailable right now",
+          aborted ? "timeout" : "network"
+        );
       } finally {
         clearTimeout(timer);
       }
       if (!response.ok) {
-        // Includes quota (429) and auth errors.
-        throw new AiUnavailableError();
+        // Includes quota (429) and auth errors. Status only — the
+        // provider body is never logged or returned.
+        throw new AiUnavailableError(
+          response.status === 429
+            ? "AI provider rate limit (HTTP 429)"
+            : `AI provider HTTP ${response.status}`,
+          response.status === 429 ? "rate_limited" : "http_error",
+          response.status
+        );
       }
       let payload: unknown;
       try {
         payload = await response.json();
       } catch {
-        throw new AiUnavailableError();
+        throw new AiUnavailableError(
+          "AI provider returned malformed JSON",
+          "malformed_response"
+        );
       }
       const parts = (
         payload as {
@@ -127,7 +169,10 @@ export function createGeminiJsonClient(options: {
       try {
         return JSON.parse(raw) as unknown;
       } catch {
-        throw new AiUnavailableError();
+        throw new AiUnavailableError(
+          "AI provider returned non-JSON output",
+          "malformed_response"
+        );
       }
     }
   };

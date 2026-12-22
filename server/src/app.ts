@@ -11,6 +11,7 @@ import type { ChatService } from "./chat/chat.js";
 import type { AskService } from "./ai/ask.js";
 import type { ChatMessage } from "../../shared/types.js";
 import type { PublishBall, SimulatorService } from "./simulator/tick.js";
+import type { DbPool } from "./db/pool.js";
 import { createMatchesRouter } from "./routes/matches.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createAuthRouter } from "./routes/auth.js";
@@ -31,6 +32,10 @@ export function createApp(deps: {
   onChat?: (message: ChatMessage) => void;
   /** Broadcast a committed ball to WebSocket clients (Phase 3). */
   onBall?: PublishBall;
+  /** Database pool for admin metrics counts (Phase 7). */
+  pool?: DbPool;
+  /** Real current WebSocket client count (admin metrics). */
+  connectedFans?: () => number;
 }) {
   const app = express();
   app.disable("x-powered-by");
@@ -51,7 +56,10 @@ export function createApp(deps: {
     "/api/admin",
     createAdminRouter({
       jwtSecret: deps.env.JWT_SECRET,
-      allowSimulatorPause: deps.env.ALLOW_SIMULATOR_PAUSE
+      allowSimulatorPause: deps.env.ALLOW_SIMULATOR_PAUSE,
+      pool: deps.pool,
+      connectedFans: deps.connectedFans,
+      simulatorLive: deps.env.SIMULATOR_ENABLED
     })
   );
 
